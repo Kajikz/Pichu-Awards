@@ -1,0 +1,451 @@
+import { createServerFn } from "@tanstack/react-start";
+import { z } from "zod";
+import { requireUser } from "@/lib/auth-middleware";
+import { getDb } from "@/lib/db.server";
+import { computeLeaderboard, resolvePhase } from "@/lib/scoring";
+import { currentEdition, loadState } from "@/lib/server-fns";
+
+const asArray = (value) => (Array.isArray(value) ? value : value?.items || []);
+
+export function assertAdmin(user) {
+  if (user?.role !== "admin") {
+    throw Object.assign(new Error("Apenas o administrador principal pode fazer isso."), { status: 403 });
+  }
+}
+
+const editionInput = z.object({
+  id: z.string().optional(),
+  name: z.string().min(2),
+  year: z.number().int().min(2020).max(2100),
+  tagline: z.string().max(160).optional(),
+  event_datetime: z.string().min(4),
+  predictions_deadline: z.string().min(4),
+  status: z.enum(["upcoming", "live", "finished"]),
+  is_current: z.boolean(),
+  copyFromId: z.string().optional(),
+});
+
+export const adminGetOverview = createServerFn({ method: "POST" })
+  .middleware([requireUser])
+  .validator(z.object({ editionId: z.string().optional() }).optional())
+  .handler(async ({ data, context }) => {
+    assertAdmin(context.user);
+    const db = getDb();
+    const { edition, categories, nominees, predictions, participants } = await loadState(context, data?.editionId);
+    const editions = asArray(await db.entities.Edition.filter({}, { sort: "-year", limit: 30 }));
+    const rows = computeLeaderboard({ participants, categories, predictions });
+
+    return {
+      editions: editions.map((e) => ({
+        id: e.id,
+        name: e.name,
+        year: e.year,
+        status: e.status || "upcoming",
+        is_current: !!e.is_current,
+        event_datetime: e.event_datetime,
+        predictions_deadline: e.predictions_deadline,
+        tagline: e.tagline || "",
+      })),
+      edition: edition
+        ? {
+            id: edition.id,
+            name: edition.name,
+            year: edition.year,
+            tagline: edition.tagline || "",
+            event_datetime: edition.event_datetime,
+            predictions_deadline: edition.predictions_deadline,
+            status: edition.status || "upcoming",
+            is_current: !!edition.is_current,
+          }
+        : null,
+      phase: resolvePhase(edition, categories),
+      categories: categories.map((c) => ({
+        id: c.id,
+        name: c.name,
+        description: c.description || "",
+        points: c.points || 1,
+        order_index: c.order_index || 0,
+        is_goty: !!c.is_goty,
+        winner_nominee_id: c.winner_nominee_id || null,
+        winner_nominee_name: c.winner_nominee_name || "",
+        announced_at: c.announced_at || null,
+        nominees: nominees
+          .filter((n) => n.category_id === c.id)
+          .map((n) => ({ id: n.id, name: n.name, subtitle: n.subtitle || "", image_url: n.image_url || "" })),
+      })),
+      stats: {
+        participants: participants.length,
+        announced: categories.filter((c) => c.winner_nominee_id).length,
+        total: categories.length,
+        predictions: predictions.length,
+      },
+      leaders: rows.slice(0, 5),
+    };
+  });
+
+export const adminSaveEdition = createServerFn({ method: "POST" })
+  .middleware([requireUser])
+  .validator(editionInput)
+  .handler(async ({ data, context }) => {
+    assertAdmin(context.user);
+    const db = getDb();
+    const payload = {
+      name: data.name,
+      year: data.year,
+      tagline: data.tagline || "",
+      event_datetime: new Date(data.event_datetime).toISOString(),
+      predictions_deadline: new Date(data.predictions_deadline).toISOString(),
+      status: data.status,
+      is_current: data.is_current,
+    };
+
+    const saved = data.id
+      ? await db.entities.Edition.update(data.id, payload)
+      : await db.entities.Edition.create(payload);
+
+    if (!data.id && data.copyFromId) {
+      const sourceCategories = asArray(
+        await db.entities.Category.filter({ edition_id: data.copyFromId }, { sort: "order_index", limit: 300 }),
+      );
+      const sourceNominees = asArray(
+        await db.entities.Nominee.filter({ edition_id: data.copyFromId }, { sort: "order_index", limit: 2000 }),
+      );
+
+      const categoryMap = new Map();
+      for (const category of sourceCategories) {
+        const copy = await db.entities.Category.create({
+          edition_id: saved.id,
+          name: category.name,
+          description: category.description || "",
+          points: category.points || 1,
+          order_index: category.order_index || 0,
+          is_goty: !!category.is_goty,
+        });
+        categoryMap.set(category.id, copy.id);
+      }
+
+      const nominees = sourceNominees
+        .filter((nominee) => categoryMap.has(nominee.category_id))
+        .map((nominee) => ({
+          edition_id: saved.id,
+          category_id: categoryMap.get(nominee.category_id),
+          name: nominee.name,
+          subtitle: nominee.subtitle || "",
+          image_url: nominee.image_url || "",
+          order_index: nominee.order_index || 0,
+        }));
+      if (nominees.length) await db.entities.Nominee.bulkCreate(nominees);
+    }
+
+    if (data.is_current) {
+      const others = asArray(await db.entities.Edition.filter({ is_current: true }, { limit: 50 }));
+      const stale = others.filter((e) => e.id !== saved.id);
+      if (stale.length) await db.entities.Edition.bulkUpdate(stale.map((e) => ({ id: e.id, is_current: false })));
+    }
+
+    await db.entities.AuditLog.create({
+      edition_id: saved.id,
+      category_name: data.name,
+      action: "edição",
+      previous_result: "",
+      new_result: data.is_current ? "edição atual" : "configuração",
+      actor_email: context.user.email,
+      actor_name: context.user.full_name || "",
+      at: new Date().toISOString(),
+    });
+
+    return { ok: true, id: saved.id };
+  });
+
+export const adminSaveCategory = createServerFn({ method: "POST" })
+  .middleware([requireUser])
+  .validator(
+    z.object({
+      id: z.string().optional(),
+      editionId: z.string(),
+      name: z.string().min(2),
+      description: z.string().max(400).optional(),
+      points: z.number().min(0).max(50),
+      isGoty: z.boolean().optional(),
+    }),
+  )
+  .handler(async ({ data, context }) => {
+    assertAdmin(context.user);
+    const db = getDb();
+
+    if (data.id) {
+      await db.entities.Category.update(data.id, {
+        name: data.name,
+        description: data.description || "",
+        points: data.points,
+        is_goty: !!data.isGoty,
+      });
+      return { ok: true, id: data.id };
+    }
+
+    const existing = asArray(await db.entities.Category.filter({ edition_id: data.editionId }, { limit: 300 }));
+    const created = await db.entities.Category.create({
+      edition_id: data.editionId,
+      name: data.name,
+      description: data.description || "",
+      points: data.points,
+      is_goty: !!data.isGoty,
+      order_index: existing.length,
+    });
+    return { ok: true, id: created.id };
+  });
+
+export const adminDeleteCategory = createServerFn({ method: "POST" })
+  .middleware([requireUser])
+  .validator(z.object({ id: z.string() }))
+  .handler(async ({ data, context }) => {
+    assertAdmin(context.user);
+    const db = getDb();
+    const nominees = asArray(await db.entities.Nominee.filter({ category_id: data.id }, { limit: 200 }));
+    if (nominees.length) await db.entities.Nominee.deleteMany({ category_id: data.id });
+    await db.entities.Prediction.deleteMany({ category_id: data.id });
+    await db.entities.Category.delete(data.id);
+    return { ok: true };
+  });
+
+export const adminMoveCategory = createServerFn({ method: "POST" })
+  .middleware([requireUser])
+  .validator(z.object({ id: z.string(), direction: z.enum(["up", "down"]) }))
+  .handler(async ({ data, context }) => {
+    assertAdmin(context.user);
+    const db = getDb();
+    const category = await db.entities.Category.get(data.id);
+    const siblings = asArray(
+      await db.entities.Category.filter({ edition_id: category.edition_id }, { sort: "order_index", limit: 300 }),
+    );
+    const index = siblings.findIndex((c) => c.id === category.id);
+    const swapWith = data.direction === "up" ? index - 1 : index + 1;
+    if (swapWith < 0 || swapWith >= siblings.length) return { ok: true };
+
+    await db.entities.Category.bulkUpdate([
+      { id: siblings[index].id, order_index: swapWith },
+      { id: siblings[swapWith].id, order_index: index },
+    ]);
+    return { ok: true };
+  });
+
+export const adminReorderCategories = createServerFn({ method: "POST" })
+  .middleware([requireUser])
+  .validator(z.object({ orderedIds: z.array(z.string()).min(1).max(300) }))
+  .handler(async ({ data, context }) => {
+    assertAdmin(context.user);
+    const db = getDb();
+    await db.entities.Category.bulkUpdate(data.orderedIds.map((id, index) => ({ id, order_index: index })));
+    return { ok: true };
+  });
+
+export const adminSaveNominee = createServerFn({ method: "POST" })
+  .middleware([requireUser])
+  .validator(
+    z.object({
+      id: z.string().optional(),
+      categoryId: z.string(),
+      name: z.string().min(1),
+      subtitle: z.string().max(120).optional(),
+      imageUrl: z.string().max(600).optional(),
+    }),
+  )
+  .handler(async ({ data, context }) => {
+    assertAdmin(context.user);
+    const db = getDb();
+    const category = await db.entities.Category.get(data.categoryId);
+
+    if (data.id) {
+      await db.entities.Nominee.update(data.id, {
+        name: data.name,
+        subtitle: data.subtitle || "",
+        image_url: data.imageUrl || "",
+      });
+      return { ok: true, id: data.id };
+    }
+
+    const existing = asArray(await db.entities.Nominee.filter({ category_id: data.categoryId }, { limit: 100 }));
+    const created = await db.entities.Nominee.create({
+      edition_id: category.edition_id,
+      category_id: data.categoryId,
+      name: data.name,
+      subtitle: data.subtitle || "",
+      image_url: data.imageUrl || "",
+      order_index: existing.length,
+    });
+    return { ok: true, id: created.id };
+  });
+
+export const adminDeleteNominee = createServerFn({ method: "POST" })
+  .middleware([requireUser])
+  .validator(z.object({ id: z.string() }))
+  .handler(async ({ data, context }) => {
+    assertAdmin(context.user);
+    const db = getDb();
+    const nominee = await db.entities.Nominee.get(data.id);
+    const categories = asArray(await db.entities.Category.filter({ winner_nominee_id: data.id }, { limit: 5 }));
+    for (const category of categories) {
+      await db.entities.Category.update(category.id, {
+        winner_nominee_id: null,
+        winner_nominee_name: null,
+        announced_at: null,
+      });
+    }
+    await db.entities.Prediction.deleteMany({ nominee_id: nominee.id });
+    await db.entities.Nominee.delete(data.id);
+    return { ok: true };
+  });
+
+export const adminSetWinner = createServerFn({ method: "POST" })
+  .middleware([requireUser])
+  .validator(z.object({ categoryId: z.string(), nomineeId: z.string().nullable() }))
+  .handler(async ({ data, context }) => {
+    assertAdmin(context.user);
+    const db = getDb();
+    const category = await db.entities.Category.get(data.categoryId);
+    if (!category) throw Object.assign(new Error("Categoria não encontrada."), { status: 404 });
+
+    let nomineeName = "";
+    if (data.nomineeId) {
+      const nominee = await db.entities.Nominee.get(data.nomineeId);
+      if (!nominee || nominee.category_id !== category.id) {
+        throw Object.assign(new Error("Indicado inválido para esta categoria."), { status: 400 });
+      }
+      nomineeName = nominee.name;
+    }
+
+    const previous = category.winner_nominee_name || "";
+    await db.entities.Category.update(category.id, {
+      winner_nominee_id: data.nomineeId,
+      winner_nominee_name: nomineeName,
+      announced_at: data.nomineeId ? new Date().toISOString() : null,
+    });
+
+    await db.entities.AuditLog.create({
+      edition_id: category.edition_id,
+      category_id: category.id,
+      category_name: category.name,
+      action: !data.nomineeId ? "remoção" : previous ? "correção" : "resultado",
+      previous_result: previous,
+      new_result: nomineeName,
+      actor_email: context.user.email,
+      actor_name: context.user.full_name || "",
+      at: new Date().toISOString(),
+    });
+
+    return { ok: true };
+  });
+
+export const adminGetParticipants = createServerFn({ method: "POST" })
+  .middleware([requireUser])
+  .validator(z.object({}).optional())
+  .handler(async ({ context }) => {
+    assertAdmin(context.user);
+    const db = getDb();
+    const edition = await currentEdition(db);
+    const participants = asArray(await db.entities.Participant.list());
+    const users = asArray(await db.entities.User.list());
+    const categories = edition
+      ? asArray(await db.entities.Category.filter({ edition_id: edition.id }, { limit: 200 }))
+      : [];
+    const predictions = edition
+      ? asArray(await db.entities.Prediction.filter({ edition_id: edition.id }, { limit: 5000 }))
+      : [];
+
+    const rows = computeLeaderboard({ participants, categories, predictions });
+    const emailById = new Map(users.map((u) => [u.id, u.email]));
+    const participantById = new Map(participants.map((p) => [p.id, p]));
+
+    return {
+      rows: rows.map((row) => ({
+        ...row,
+        picks: undefined,
+        email: emailById.get(row.user_id) || "",
+        picksCount: Object.keys(row.picks || {}).length,
+        submitted: !!participantById.get(row.id)?.ballot_submitted_at,
+      })),
+      editionName: edition?.name || "",
+    };
+  });
+
+export const adminGetPredictions = createServerFn({ method: "POST" })
+  .middleware([requireUser])
+  .validator(z.object({}).optional())
+  .handler(async ({ context }) => {
+    assertAdmin(context.user);
+    const { categories, predictions, participants } = await loadState(context);
+    const nameByUser = new Map(participants.map((p) => [p.user_id, p.display_name || "Participante"]));
+
+    return {
+      rows: participants
+        .map((participant) => ({
+          participantId: participant.id,
+          name: participant.display_name || "Participante",
+          blocked: !!participant.blocked,
+          picks: categories.map((category) => {
+            const pick = predictions.find(
+              (p) => p.user_id === participant.user_id && p.category_id === category.id,
+            );
+            return {
+              categoryId: category.id,
+              categoryName: category.name,
+              nomineeName: pick?.nominee_name || "",
+              winnerName: category.winner_nominee_name || "",
+              correct: category.winner_nominee_id ? pick?.nominee_id === category.winner_nominee_id : null,
+            };
+          }),
+        }))
+        .filter((row) => row.picks.some((p) => p.nomineeName)),
+      categories: categories.map((c) => ({ id: c.id, name: c.name })),
+    };
+  });
+
+export const adminSetParticipant = createServerFn({ method: "POST" })
+  .middleware([requireUser])
+  .validator(
+    z.object({
+      participantId: z.string(),
+      blocked: z.boolean().optional(),
+      reopen: z.boolean().optional(),
+    }),
+  )
+  .handler(async ({ data, context }) => {
+    assertAdmin(context.user);
+    const db = getDb();
+    const patch = {};
+    if (typeof data.blocked === "boolean") patch.blocked = data.blocked;
+    if (data.reopen) patch.ballot_submitted_at = null;
+    await db.entities.Participant.update(data.participantId, patch);
+    return { ok: true };
+  });
+
+export const adminRemoveParticipant = createServerFn({ method: "POST" })
+  .middleware([requireUser])
+  .validator(z.object({ participantId: z.string(), userId: z.string() }))
+  .handler(async ({ data, context }) => {
+    assertAdmin(context.user);
+    const db = getDb();
+    await db.entities.Prediction.deleteMany({ user_id: data.userId });
+    await db.entities.Participant.delete(data.participantId);
+    return { ok: true };
+  });
+
+export const adminGetAudit = createServerFn({ method: "POST" })
+  .middleware([requireUser])
+  .validator(z.object({}).optional())
+  .handler(async ({ context }) => {
+    assertAdmin(context.user);
+    const db = getDb();
+    const logs = asArray(await db.entities.AuditLog.filter({}, { sort: "-at", limit: 120 }));
+    return {
+      logs: logs.map((log) => ({
+        id: log.id,
+        categoryName: log.category_name || "",
+        action: log.action,
+        previous: log.previous_result || "",
+        next: log.new_result || "",
+        actor: log.actor_name || log.actor_email || "administrador",
+        at: log.at,
+      })),
+    };
+  });

@@ -1,0 +1,145 @@
+@import url('https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,400;0,500;0,600;0,700;0,800;1,400;1,500;1,600&family=Sora:wght@200;300;400;500;600;700&display=swap');
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --background: 220 18% 4%;
+    --foreground: 0 0% 100%;
+    --card: 216 13% 8%;
+    --card-foreground: 0 0% 100%;
+    --popover: 220 15% 9%;
+    --popover-foreground: 0 0% 100%;
+    --primary: 43 68% 70%;
+    --primary-foreground: 220 18% 6%;
+    --secondary: 220 14% 12%;
+    --secondary-foreground: 0 0% 100%;
+    --muted: 220 12% 14%;
+    --muted-foreground: 215 20% 65%;
+    --accent: 271 66% 47%;
+    --accent-foreground: 0 0% 100%;
+    --destructive: 0 84% 60%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 220 10% 18%;
+    --input: 220 10% 20%;
+    --ring: 43 68% 70%;
+    --radius: 0.75rem;
+    --chart-1: 51 100% 50%;
+    --chart-2: 271 66% 47%;
+    --chart-3: 187 100% 50%;
+    --chart-4: 160 84% 39%;
+    --chart-5: 0 84% 60%;
+    --font-heading: "Sora", ui-sans-serif, system-ui, sans-serif;
+    --font-body: "Sora", ui-sans-serif, system-ui, sans-serif;
+    --font-display: "Playfair Display", ui-serif, Georgia, serif;
+    --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+    --sidebar-background: 220 15% 7%;
+    --sidebar-foreground: 0 0% 100%;
+    --sidebar-primary: 43 68% 70%;
+    --sidebar-primary-foreground: 220 18% 6%;
+    --sidebar-accent: 220 14% 12%;
+    --sidebar-accent-foreground: 0 0% 100%;
+    --sidebar-border: 220 10% 18%;
+    --sidebar-ring: 43 68% 70%;
+  }
+}
+
+@layer base {
+  html {
+    color-scheme: dark;
+  }
+
+  * {
+    @apply border-border outline-ring/50;
+  }
+
+  body {
+    @apply bg-background text-foreground font-body antialiased;
+  }
+
+  ::selection {
+    background: rgba(230, 201, 126, 0.25);
+  }
+}
+
+@layer utilities {
+  .stage-mesh {
+    background-image:
+      repeating-linear-gradient(
+        135deg,
+        rgba(230, 201, 126, 0.028) 0px,
+        rgba(230, 201, 126, 0.028) 1px,
+        transparent 1px,
+        transparent 10px
+      );
+  }
+
+  .gold-hairline {
+    border-color: rgba(230, 201, 126, 0.15);
+  }
+
+  .glow-gold {
+    box-shadow: 0 0 0 1px rgba(230, 201, 126, 0.28), 0 24px 70px -28px rgba(230, 201, 126, 0.45);
+  }
+
+  .glow-violet {
+    box-shadow: 0 0 0 1px rgba(121, 40, 202, 0.35), 0 24px 70px -28px rgba(121, 40, 202, 0.6);
+  }
+
+  .spotlight-gold {
+    background: radial-gradient(60% 60% at 50% 0%, rgba(230, 201, 126, 0.16) 0%, rgba(121, 40, 202, 0.1) 45%, transparent 75%);
+  }
+
+  .spotlight-violet {
+    background: radial-gradient(50% 50% at 50% 50%, rgba(121, 40, 202, 0.35) 0%, transparent 70%);
+  }
+
+  .text-gold-glow {
+    text-shadow: 0 0 32px rgba(230, 201, 126, 0.4);
+  }
+
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
+
+  .no-scrollbar {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+  }
+
+  .gold-text {
+    background: linear-gradient(100deg, #f8edcb 0%, #e6c97e 45%, #b98f3e 100%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+
+  .gold-rule {
+    background: linear-gradient(90deg, transparent, rgba(230, 201, 126, 0.6), transparent);
+  }
+
+  .frame-gold {
+    box-shadow:
+      inset 0 0 0 1px rgba(230, 201, 126, 0.14),
+      0 34px 70px -46px rgba(0, 0, 0, 0.95);
+  }
+
+  .vignette::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background: radial-gradient(120% 85% at 50% 35%, transparent 38%, rgba(4, 5, 7, 0.8) 100%);
+  }
+
+  .grain::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    opacity: 0.045;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E");
+  }
+}
