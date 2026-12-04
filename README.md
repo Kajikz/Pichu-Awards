@@ -23,6 +23,21 @@ npm start            # node .output/server/index.mjs
 
 `PORT` (padrão `3000`) controla a porta do servidor de produção.
 
+## Deploy com Docker / Dokploy
+
+O projeto inclui `Dockerfile` (build multi-stage) e `docker-compose.yml` prontos para o Dokploy.
+
+```bash
+docker compose up -d --build   # sobe em http://localhost:${PORT:-3000}
+```
+
+- A app escuta sempre na porta **3000** dentro do container; a porta pública vem de `PORT` (`${PORT:-3000}`), injetada pelo Dokploy ou pelo `.env`.
+- O volume nomeado `pichu_data` guarda o banco (`/data/pichu-awards.sqlite`) e os uploads (`/data/uploads`). **Sem volume, os dados somem a cada redeploy.**
+- Rode **1 réplica**: SQLite é single-writer e os uploads ficam no disco local.
+- No Dokploy, configure o domínio com **HTTPS**: em produção o cookie de sessão é `Secure`.
+- O primeiro acesso deve ser em `/register` — o primeiro usuário vira administrador.
+- Para trocar os caminhos, sobrescreva `DB_PATH`/`UPLOAD_DIR` no compose ou na UI do Dokploy (mantenha dentro do volume, ex.: `/data/...`).
+
 ## Banco de dados
 
 O banco fica em `data/pichu-awards.sqlite` e é criado automaticamente no primeiro acesso (schema `CREATE TABLE IF NOT EXISTS`, WAL e chaves estrangeiras ativas).

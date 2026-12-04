@@ -10,6 +10,7 @@ Keep changes focused on the user's request and preserve the conventions below. S
 
 - **TanStack Start 1.x** with Vite, file-based routes, server functions and server routes, SSR.
 - **Nitro** (`nitro/vite`, preset `node-server`) builds the Node server to `.output/server/index.mjs`.
+- **Docker/Dokploy**: `Dockerfile` multi-stage (`node:22-alpine`) and `docker-compose.yml`; DB and uploads live in the `/data` volume (`DB_PATH`, `UPLOAD_DIR`).
 - **SQLite** through Node's built-in `node:sqlite` (`DatabaseSync`) — no native compilation.
 - **shadcn/ui** components in `src/components/ui/`, Tailwind CSS tokens in `src/index.css` + `tailwind.config.js`.
 

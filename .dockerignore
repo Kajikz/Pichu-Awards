@@ -1,0 +1,11 @@
+node_modules
+.output
+.tanstack
+data
+dist
+.git
+.env
+.env.*
+*.log
+coverage
+.DS_Store

@@ -1,0 +1,19 @@
+services:
+  pichu-awards:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    init: true
+    ports:
+      - "${PORT:-3000}:3000"
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      DB_PATH: /data/pichu-awards.sqlite
+      UPLOAD_DIR: /data/uploads
+    volumes:
+      - pichu_data:/data
+
+volumes:
+  pichu_data:
