@@ -6,6 +6,21 @@ import { computeLeaderboard, isRevealed, resolvePhase } from "@/lib/scoring";
 
 const asArray = (value) => (Array.isArray(value) ? value : value?.items || []);
 
+async function listSubmissions(db, editionId) {
+  try {
+    if (!db?.entities?.BallotSubmission) return [];
+    return asArray(await db.entities.BallotSubmission.filter({ edition_id: editionId }, { limit: 2000 }));
+  } catch {
+    // Stale dev-server singleton (no entity/table yet) or legacy DB: don't
+    // reuse the global participant flag, or a new edition inherits old submits.
+    return [];
+  }
+}
+
+function submissionByUser(submissions) {
+  return new Map(asArray(submissions).map((s) => [s.user_id, s]));
+}
+
 export async function currentEdition(db, editionId) {
   if (editionId) {
     try {
@@ -32,16 +47,17 @@ export async function ensureParticipant(db, user) {
 export const loadState = createServerOnlyFn(async (_context, editionId) => {
   const db = getDb();
   const edition = await currentEdition(db, editionId);
-  if (!edition) return { db, edition: null, categories: [], nominees: [], predictions: [], participants: [] };
+  if (!edition) return { db, edition: null, categories: [], nominees: [], predictions: [], participants: [], submissions: [] };
 
-  const [categories, nominees, predictions, participants] = await Promise.all([
+  const [categories, nominees, predictions, participants, submissions] = await Promise.all([
     db.entities.Category.filter({ edition_id: edition.id }, { sort: "order_index", limit: 200 }).then(asArray),
     db.entities.Nominee.filter({ edition_id: edition.id }, { sort: "order_index", limit: 2000 }).then(asArray),
     db.entities.Prediction.filter({ edition_id: edition.id }, { limit: 5000 }).then(asArray),
     db.entities.Participant.list().then(asArray),
+    listSubmissions(db, edition.id),
   ]);
 
-  return { db, edition, categories, nominees, predictions, participants };
+  return { db, edition, categories, nominees, predictions, participants, submissions };
 });
 
 const editionSummary = (edition) => ({
@@ -67,7 +83,7 @@ export const getHome = createServerFn({ method: "POST" })
   .middleware([requireUser])
   .validator(z.object({}).optional())
   .handler(async ({ context }) => {
-    const { db, edition, categories, nominees, predictions, participants } = await loadState(context);
+    const { db, edition, categories, nominees, predictions, participants, submissions } = await loadState(context);
     if (!edition) return { edition: null, isAdmin: context.user.role === "admin" };
 
     const participant = await ensureParticipant(db, context.user);
@@ -76,19 +92,22 @@ export const getHome = createServerFn({ method: "POST" })
     const rows = computeLeaderboard({ participants, categories, predictions });
     const mine = predictions.filter((p) => p.user_id === context.user.id);
     const goty = categories.find((c) => c.is_goty) || null;
-    const viewerSubmitted = !!participant.ballot_submitted_at;
+    const submissionsByUser = submissionByUser(submissions);
+    const mySubmission = submissionsByUser.get(context.user.id);
+    const viewerSubmitted = !!mySubmission;
     const isAdmin = context.user.role === "admin";
 
     const ballotBoard = participants
       .map((p) => {
-        const submitted = !!p.ballot_submitted_at;
+        const sub = submissionsByUser.get(p.user_id);
+        const submitted = !!sub;
         const isMe = p.user_id === context.user.id;
         return {
           userId: p.user_id,
           name: p.display_name || "Participante",
           avatar_url: p.avatar_url || "",
           submitted,
-          submittedAt: p.ballot_submitted_at || null,
+          submittedAt: sub?.submitted_at || null,
           isMe,
           picksCount: predictions.filter((pred) => pred.user_id === p.user_id).length,
           canViewPicks: isMe || isAdmin || revealed || (viewerSubmitted && submitted),
@@ -111,7 +130,7 @@ export const getHome = createServerFn({ method: "POST" })
         display_name: participant.display_name,
         avatar_url: participant.avatar_url || "",
         submitted: viewerSubmitted,
-        submittedAt: participant.ballot_submitted_at || null,
+        submittedAt: mySubmission?.submitted_at || null,
       },
       stats: {
         participants: participants.length,
@@ -150,19 +169,21 @@ export const getBallot = createServerFn({ method: "POST" })
   .middleware([requireUser])
   .validator(z.object({}).optional())
   .handler(async ({ context }) => {
-    const { db, edition, categories, nominees, predictions, participants } = await loadState(context);
+    const { db, edition, categories, nominees, predictions, participants, submissions } = await loadState(context);
     if (!edition) return { edition: null, categories: [], selectedCount: 0, total: 0 };
 
     const participant = await ensureParticipant(db, context.user);
     const phase = resolvePhase(edition, categories);
     const revealed = isRevealed(edition);
-    const submitted = !!participant.ballot_submitted_at;
+    const submissionsByUser = submissionByUser(submissions);
+    const mySubmission = submissionsByUser.get(context.user.id);
+    const submitted = !!mySubmission;
     const mine = predictions.filter((p) => p.user_id === context.user.id);
     const mineByCategory = new Map(mine.map((p) => [p.category_id, p.nominee_id]));
     const isAdmin = context.user.role === "admin";
     const canSeeOthers = revealed || submitted || isAdmin;
     const participantsByUserId = new Map(participants.map((p) => [p.user_id, p]));
-    const submittedUserIds = new Set(participants.filter((p) => p.ballot_submitted_at).map((p) => p.user_id));
+    const submittedUserIds = new Set(submissions.map((s) => s.user_id));
 
     return {
       edition: editionSummary(edition),
@@ -170,7 +191,7 @@ export const getBallot = createServerFn({ method: "POST" })
       revealed,
       blocked: !!participant.blocked,
       submitted,
-      submittedAt: participant.ballot_submitted_at || null,
+      submittedAt: mySubmission?.submitted_at || null,
       deadline: edition.predictions_deadline || null,
       canEdit: phase === "voting" && !participant.blocked && !submitted,
       canSeeOthers,
@@ -232,7 +253,10 @@ export const submitBallot = createServerFn({ method: "POST" })
 
     const participant = await ensureParticipant(db, context.user);
     if (participant.blocked) throw Object.assign(new Error("Seu acesso ao bolão está bloqueado."), { status: 403 });
-    if (participant.ballot_submitted_at) {
+    const existingSubmission = db?.entities?.BallotSubmission
+      ? asArray(await db.entities.BallotSubmission.filter({ edition_id: edition.id, user_id: context.user.id }, { limit: 1 }))[0]
+      : null;
+    if (existingSubmission) {
       throw Object.assign(
         new Error("Sua votação já foi enviada. Alterações apenas com autorização da administração."),
         { status: 403 },
@@ -270,7 +294,22 @@ export const submitBallot = createServerFn({ method: "POST" })
     await db.entities.Prediction.deleteMany({ edition_id: edition.id, user_id: context.user.id });
     await db.entities.Prediction.bulkCreate(records);
     const submittedAt = new Date().toISOString();
-    await db.entities.Participant.update(participant.id, { ballot_submitted_at: submittedAt });
+    if (db?.entities?.BallotSubmission) {
+      const existing = asArray(await db.entities.BallotSubmission.filter({ edition_id: edition.id, user_id: context.user.id }, { limit: 1 }))[0];
+      if (existing) {
+        await db.entities.BallotSubmission.update(existing.id, { submitted_at: submittedAt, participant_id: participant.id });
+      } else {
+        await db.entities.BallotSubmission.create({
+          edition_id: edition.id,
+          user_id: context.user.id,
+          participant_id: participant.id,
+          submitted_at: submittedAt,
+        });
+      }
+    } else {
+      // Legacy fallback for a hot-reloaded server that still has the old DB singleton.
+      await db.entities.Participant.update(participant.id, { ballot_submitted_at: submittedAt });
+    }
 
     return { ok: true, submitted: true, submittedAt, selectedCount: records.length };
   });
@@ -279,13 +318,13 @@ export const getLeaderboard = createServerFn({ method: "POST" })
   .middleware([requireUser])
   .validator(z.object({ editionId: z.string().optional() }).optional())
   .handler(async ({ data, context }) => {
-    const { edition, categories, nominees, predictions, participants } = await loadState(context, data?.editionId);
+    const { edition, categories, nominees, predictions, participants, submissions } = await loadState(context, data?.editionId);
     if (!edition) return { edition: null, rows: [], revealed: false, announced: 0, total: 0 };
 
     const rows = computeLeaderboard({ participants, categories, predictions });
     const me = rows.find((r) => r.user_id === context.user.id) || null;
-    const viewer = participants.find((p) => p.user_id === context.user.id) || null;
-    const viewerSubmitted = !!viewer?.ballot_submitted_at;
+    const submissionsByUser = submissionByUser(submissions);
+    const viewerSubmitted = !!submissionsByUser.get(context.user.id);
     const revealed = isRevealed(edition);
     const isAdmin = context.user.role === "admin";
     const canSeeOthers = revealed || viewerSubmitted || isAdmin;
@@ -408,14 +447,14 @@ export const getFinalResult = createServerFn({ method: "POST" })
   .middleware([requireUser])
   .validator(z.object({ editionId: z.string().optional() }).optional())
   .handler(async ({ data, context }) => {
-    const { edition, categories, nominees, predictions, participants } = await loadState(context, data?.editionId);
+    const { edition, categories, nominees, predictions, participants, submissions } = await loadState(context, data?.editionId);
     if (!edition) return { edition: null, rows: [], results: [] };
 
     const rows = computeLeaderboard({ participants, categories, predictions });
     const announced = categories.filter((c) => c.winner_nominee_id);
     const bestAccuracy = [...rows].filter((r) => r.decided >= 3).sort((a, b) => b.accuracy - a.accuracy)[0] || null;
-    const viewer = participants.find((p) => p.user_id === context.user.id) || null;
-    const viewerSubmitted = !!viewer?.ballot_submitted_at;
+    const submissionsByUser = submissionByUser(submissions);
+    const viewerSubmitted = !!submissionsByUser.get(context.user.id);
     const revealed = isRevealed(edition);
     const isAdmin = context.user.role === "admin";
     const canSeeOthers = revealed || viewerSubmitted || isAdmin;
@@ -576,7 +615,6 @@ export const getProfile = createServerFn({ method: "POST" })
         user_id: user.id,
         display_name: name,
         avatar_url: "",
-        ballot_submitted_at: null,
       });
       participant = {
         id: null,
@@ -584,13 +622,13 @@ export const getProfile = createServerFn({ method: "POST" })
         avatar_url: "",
         blocked: false,
         created_date: user.created_date || null,
-        ballot_submitted_at: null,
       };
     }
 
-    const viewer = participants.find((p) => p.user_id === context.user.id) || null;
-    const viewerSubmitted = !!viewer?.ballot_submitted_at;
-    const targetSubmitted = !!participant.ballot_submitted_at;
+    const currentSubmissions = current ? await listSubmissions(db, current.id) : [];
+    const currentSubmissionsByUser = submissionByUser(currentSubmissions);
+    const viewerSubmitted = !!currentSubmissionsByUser.get(context.user.id);
+    const targetSubmitted = !!currentSubmissionsByUser.get(targetUserId);
 
     const editions = asArray(await db.entities.Edition.filter({}, { sort: "-year", limit: 20 }));
     const history = [];
@@ -687,7 +725,7 @@ export const getProfile = createServerFn({ method: "POST" })
         blocked: !!participant.blocked,
         since: participant.created_date || null,
         submitted: targetSubmitted,
-        submittedAt: participant.ballot_submitted_at || null,
+        submittedAt: currentSubmissionsByUser.get(targetUserId)?.submitted_at || null,
       },
       isMe,
       isAdmin,
@@ -720,12 +758,9 @@ export const getMembers = createServerFn({ method: "POST" })
         user_id: user.id,
         display_name: user.full_name || (user.email || "").split("@")[0],
         avatar_url: "",
-        ballot_submitted_at: null,
       });
     }
 
-    const viewer = participants.find((p) => p.user_id === context.user.id) || null;
-    const viewerSubmitted = !!viewer?.ballot_submitted_at;
     const isAdmin = context.user.role === "admin";
 
     const currentPredictions = current
@@ -763,10 +798,15 @@ export const getMembers = createServerFn({ method: "POST" })
       }
     }
 
+    const currentSubmissions = current ? await listSubmissions(db, current.id) : [];
+    const currentSubmissionsByUser = submissionByUser(currentSubmissions);
+    const viewerSubmitted = !!currentSubmissionsByUser.get(context.user.id);
+
     const members = participants
       .map((p) => {
         const entry = agg.get(p.user_id) || {};
-        const submitted = !!p.ballot_submitted_at;
+        const sub = currentSubmissionsByUser.get(p.user_id);
+        const submitted = !!sub;
         const isMe = p.user_id === context.user.id;
         return {
           userId: p.user_id,
@@ -774,7 +814,7 @@ export const getMembers = createServerFn({ method: "POST" })
           avatar_url: p.avatar_url || "",
           isMe,
           submitted,
-          submittedAt: p.ballot_submitted_at || null,
+          submittedAt: sub?.submitted_at || null,
           picksCount: currentPredictions.filter((pred) => pred.user_id === p.user_id).length,
           canViewPicks: isMe || isAdmin || deadlinePassed || (viewerSubmitted && submitted),
           editions: entry.editions || 0,

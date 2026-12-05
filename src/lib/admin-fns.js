@@ -7,6 +7,15 @@ import { currentEdition, loadState } from "@/lib/server-fns";
 
 const asArray = (value) => (Array.isArray(value) ? value : value?.items || []);
 
+async function listSubmissionsSafe(db, editionId) {
+  try {
+    if (!db?.entities?.BallotSubmission) return [];
+    return asArray(await db.entities.BallotSubmission.filter({ edition_id: editionId }, { limit: 2000 }));
+  } catch {
+    return [];
+  }
+}
+
 export function assertAdmin(user) {
   if (user?.role !== "admin") {
     throw Object.assign(new Error("Apenas o administrador principal pode fazer isso."), { status: 403 });
@@ -45,6 +54,7 @@ export const adminGetOverview = createServerFn({ method: "POST" })
     const { edition, categories, nominees, predictions, participants } = await loadState(context, data?.editionId);
     const editions = asArray(await db.entities.Edition.filter({}, { sort: "-year", limit: 30 }));
     const rows = computeLeaderboard({ participants, categories, predictions });
+    const submissions = edition ? await listSubmissionsSafe(db, edition.id) : [];
 
     return {
       editions: editions.map((e) => ({
@@ -86,6 +96,7 @@ export const adminGetOverview = createServerFn({ method: "POST" })
       })),
       stats: {
         participants: participants.length,
+        submitted: submissions.length,
         announced: categories.filter((c) => c.winner_nominee_id).length,
         total: categories.length,
         predictions: predictions.length,
@@ -427,10 +438,11 @@ export const adminGetParticipants = createServerFn({ method: "POST" })
     const predictions = edition
       ? asArray(await db.entities.Prediction.filter({ edition_id: edition.id }, { limit: 5000 }))
       : [];
+    const submissions = edition ? await listSubmissionsSafe(db, edition.id) : [];
+    const submittedByUser = new Set(submissions.map((s) => s.user_id));
 
     const rows = computeLeaderboard({ participants, categories, predictions });
     const emailById = new Map(users.map((u) => [u.id, u.email]));
-    const participantById = new Map(participants.map((p) => [p.id, p]));
 
     return {
       rows: rows.map((row) => ({
@@ -438,7 +450,7 @@ export const adminGetParticipants = createServerFn({ method: "POST" })
         picks: undefined,
         email: emailById.get(row.user_id) || "",
         picksCount: Object.keys(row.picks || {}).length,
-        submitted: !!participantById.get(row.id)?.ballot_submitted_at,
+        submitted: submittedByUser.has(row.user_id),
       })),
       editionName: edition?.name || "",
     };
@@ -490,8 +502,16 @@ export const adminSetParticipant = createServerFn({ method: "POST" })
     const db = getDb();
     const patch = {};
     if (typeof data.blocked === "boolean") patch.blocked = data.blocked;
-    if (data.reopen) patch.ballot_submitted_at = null;
-    await db.entities.Participant.update(data.participantId, patch);
+    if (Object.keys(patch).length) await db.entities.Participant.update(data.participantId, patch);
+    if (data.reopen) {
+      const edition = await currentEdition(db);
+      const participant = await db.entities.Participant.get(data.participantId);
+      if (edition && participant && db?.entities?.BallotSubmission) {
+        await db.entities.BallotSubmission.deleteMany({ edition_id: edition.id, user_id: participant.user_id });
+      } else if (edition && participant) {
+        await db.entities.Participant.update(participant.id, { ballot_submitted_at: null });
+      }
+    }
     return { ok: true };
   });
 

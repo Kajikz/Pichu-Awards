@@ -46,6 +46,11 @@ const ENTITIES = {
       "ballot_submitted_at", "created_date", "updated_date",
     ],
   },
+  BallotSubmission: {
+    table: "ballot_submissions",
+    booleans: [],
+    columns: ["id", "edition_id", "user_id", "participant_id", "submitted_at", "created_date", "updated_date"],
+  },
   User: {
     table: "users",
     booleans: [],
@@ -166,6 +171,18 @@ CREATE TABLE IF NOT EXISTS predictions (
 );
 CREATE INDEX IF NOT EXISTS predictions_edition_user_idx ON predictions(edition_id, user_id);
 CREATE INDEX IF NOT EXISTS predictions_category_idx ON predictions(category_id);
+
+CREATE TABLE IF NOT EXISTS ballot_submissions (
+  id TEXT PRIMARY KEY,
+  edition_id TEXT NOT NULL REFERENCES editions(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  participant_id TEXT REFERENCES participants(id) ON DELETE CASCADE,
+  submitted_at TEXT NOT NULL,
+  created_date TEXT NOT NULL,
+  updated_date TEXT NOT NULL,
+  UNIQUE (edition_id, user_id)
+);
+CREATE INDEX IF NOT EXISTS ballot_submissions_edition_idx ON ballot_submissions(edition_id, user_id);
 
 CREATE TABLE IF NOT EXISTS audit_logs (
   id TEXT PRIMARY KEY,
@@ -427,12 +444,49 @@ function migrateEditionStatus(sqlite) {
   }
 }
 
+// Backfill per-edition ballot submissions from existing predictions so older
+// "submitted" ballots keep working after moving submission state out of the
+// global participant record.
+function migrateBallotSubmissions(sqlite) {
+  const hasTable = sqlite
+    .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'ballot_submissions'")
+    .get();
+  if (!hasTable) return;
+
+  const hasParticipantColumn = sqlite
+    .prepare("PRAGMA table_info(predictions)")
+    .all()
+    .some((col) => col.name === "participant_id");
+  const participantExpr = hasParticipantColumn ? "MAX(p.participant_id)" : "NULL";
+
+  sqlite
+    .prepare(
+      `
+      INSERT OR IGNORE INTO ballot_submissions (
+        id, edition_id, user_id, participant_id, submitted_at, created_date, updated_date
+      )
+      SELECT
+        lower(hex(randomblob(16))),
+        p.edition_id,
+        p.user_id,
+        ${participantExpr},
+        COALESCE(MAX(p.updated_date), MAX(p.created_date), ?),
+        ?,
+        ?
+      FROM predictions p
+      GROUP BY p.edition_id, p.user_id
+    `,
+    )
+    .run(now(), now(), now());
+}
+
 function initialize(sqlite) {
   sqlite.exec("PRAGMA journal_mode = WAL;");
   sqlite.exec("PRAGMA foreign_keys = ON;");
   sqlite.exec("PRAGMA busy_timeout = 5000;");
   sqlite.exec(SCHEMA);
   migrateEditionStatus(sqlite);
+  migrateBallotSubmissions(sqlite);
 }
 
 export function createDb(path = process.env.DB_PATH || DEFAULT_DB_PATH) {
