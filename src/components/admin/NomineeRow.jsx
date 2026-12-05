@@ -10,7 +10,7 @@ import GameCover from "@/components/shared/GameCover";
 const inline =
   "min-w-0 rounded-md border border-transparent bg-transparent px-2 py-1 text-xs text-white placeholder:text-white/25 outline-none transition hover:border-white/10 focus:border-[#E6C97E]/60 focus:bg-white/[0.04]";
 
-export default function NomineeRow({ nominee, categoryId }) {
+export default function NomineeRow({ nominee, categoryId, onTabNextName }) {
   const queryClient = useQueryClient();
   const save = useServerFn(adminSaveNominee);
   const remove = useServerFn(adminDeleteNominee);
@@ -93,8 +93,14 @@ export default function NomineeRow({ nominee, categoryId }) {
 
       <div className="grid min-w-0 flex-1 gap-1 sm:grid-cols-2">
         <input
+          data-nominee-name-input="true"
           value={form.name}
           onChange={(event) => setForm((old) => ({ ...old, name: event.target.value }))}
+          onKeyDown={(event) => {
+            if (event.key !== "Tab" || event.shiftKey) return;
+            event.preventDefault();
+            onTabNextName?.(event.currentTarget);
+          }}
           placeholder="Nome do jogo ou pessoa"
           className={inline}
         />

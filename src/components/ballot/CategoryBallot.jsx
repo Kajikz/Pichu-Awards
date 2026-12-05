@@ -1,6 +1,34 @@
 import { Check } from "lucide-react";
 import GameCover from "@/components/shared/GameCover";
+import Avatar from "@/components/shared/Avatar";
 import { cn } from "@/lib/utils";
+
+function VoterAvatars({ votes = [] }) {
+  if (!votes.length) return null;
+  const shown = votes.slice(0, 6);
+  const rest = votes.length - shown.length;
+  return (
+    <div className="flex items-center gap-1 border-t border-white/[0.06] bg-white/[0.02] px-2.5 py-2">
+      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
+        {shown.map((vote) => (
+          <Avatar
+            key={vote.userId}
+            name={vote.name}
+            src={vote.avatar_url}
+            title={vote.isMe ? `${vote.name} (você)` : vote.name}
+            size="sm"
+            className={cn(
+              "h-6 w-6 text-[9px] ring-1 ring-[#0D0F13]",
+              vote.isMe && "border-[#00E5FF]/70 shadow-[0_0_0_1px_rgba(0,229,255,0.35)]",
+            )}
+          />
+        ))}
+        {rest > 0 && <span className="pl-0.5 text-[10px] text-white/35">+{rest}</span>}
+      </div>
+      <span className="shrink-0 text-[10px] tabular-nums text-white/30">{votes.length}</span>
+    </div>
+  );
+}
 
 export default function CategoryBallot({ index, category, canEdit, onPick, revealed, picked }) {
   const selected = picked ?? category.myNomineeId ?? null;
@@ -27,7 +55,7 @@ export default function CategoryBallot({ index, category, canEdit, onPick, revea
           </span>
           {selected && (
             <span className="inline-flex items-center gap-1 rounded-full border border-[#00E5FF]/40 bg-[#00E5FF]/10 px-2.5 py-1 text-[10px] font-bold uppercase tracking-[0.14em] text-[#00E5FF]">
-              <Check className="h-3 w-3" /> Escolhido
+              <Check className="h-3 w-3" /> Seu voto
             </span>
           )}
         </div>
@@ -37,6 +65,7 @@ export default function CategoryBallot({ index, category, canEdit, onPick, revea
         {category.nominees.map((nominee) => {
           const isPicked = selected === nominee.id;
           const isWinner = winner === nominee.id;
+          const votes = Array.isArray(nominee.votes) ? nominee.votes : [];
           return (
             <button
               key={nominee.id}
@@ -44,17 +73,17 @@ export default function CategoryBallot({ index, category, canEdit, onPick, revea
               disabled={!canEdit}
               onClick={() => onPick(nominee.id)}
               className={cn(
-                "group relative overflow-hidden rounded-xl border text-left transition duration-200",
+                "group relative flex flex-col overflow-hidden rounded-xl border text-left transition duration-200",
                 isWinner
                   ? "border-[#E6C97E]/70"
                   : isPicked
-                    ? "border-[#00E5FF]/70"
+                    ? "border-[#00E5FF]/70 ring-1 ring-[#00E5FF]/20"
                     : "border-white/10 hover:border-white/30",
-                !canEdit && "cursor-default opacity-90",
+                !canEdit && "cursor-default",
                 canEdit && !isPicked && "hover:-translate-y-0.5",
               )}
             >
-              <GameCover name={nominee.name} imageUrl={nominee.image_url} className="aspect-square">
+              <GameCover name={nominee.name} imageUrl={nominee.image_url} className="aspect-square w-full">
                 {isPicked && (
                   <span className="absolute right-2 top-2 flex h-6 w-6 items-center justify-center rounded-full bg-[#00E5FF] text-[#0A0B0F] ring-2 ring-[#0A0B0F]/50">
                     <Check className="h-3.5 w-3.5" strokeWidth={3} />
@@ -70,6 +99,7 @@ export default function CategoryBallot({ index, category, canEdit, onPick, revea
                   {nominee.subtitle && <p className="mt-0.5 truncate text-[10px] text-white/40">{nominee.subtitle}</p>}
                 </div>
               </GameCover>
+              <VoterAvatars votes={votes} />
             </button>
           );
         })}

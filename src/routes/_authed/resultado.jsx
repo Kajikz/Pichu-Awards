@@ -8,8 +8,8 @@ import EmptyState from "@/components/shared/EmptyState";
 import ChampionStage from "@/components/result/ChampionStage";
 import RankingTable from "@/components/ranking/RankingTable";
 import Avatar from "@/components/shared/Avatar";
+import OfficialResults from "@/components/result/OfficialResults";
 import { useAuth } from "@/lib/AuthContext";
-import { formatTime } from "@/lib/format";
 
 export const Route = createFileRoute("/_authed/resultado")({
   validateSearch: (search) => ({ edicao: search.edicao || undefined }),
@@ -109,23 +109,20 @@ function ResultPage() {
           </section>
 
           <section className="mt-8 pb-10">
-            <h2 className="mb-3 font-display text-lg font-bold uppercase tracking-wide text-white">
-              Resultados oficiais
-            </h2>
-            <ul className="divide-y divide-white/5 overflow-hidden rounded-2xl border border-white/10 bg-[#0D0F13]/80">
-              {data.results.map((result) => (
-                <li key={result.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3">
-                  <span className="min-w-0 flex-1 truncate text-sm text-white/70">{result.name}</span>
-                  <span className="text-sm font-semibold text-[#E6C97E]">{result.winner || "aguardando"}</span>
-                  <span className="w-14 text-right text-[11px] tabular-nums text-white/35">{result.points} pts</span>
-                  {result.announced_at && (
-                    <span className="w-12 text-right text-[11px] tabular-nums text-white/25">
-                      {formatTime(result.announced_at)}
-                    </span>
-                  )}
-                </li>
-              ))}
-            </ul>
+            <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
+              <div>
+                <h2 className="font-display text-lg font-bold uppercase tracking-wide text-white">
+                  Resultados oficiais
+                </h2>
+                <p className="mt-1 text-sm text-white/45">
+                  Abra uma categoria para ver os indicados e quem votou em cada um. Passe o mouse no avatar para ver o nome.
+                </p>
+              </div>
+              <p className="text-[11px] uppercase tracking-[0.16em] text-white/35">
+                {data.announced}/{data.total} anunciadas
+              </p>
+            </div>
+            <OfficialResults results={data.results} canSeeOthers={data.canSeeOthers} />
           </section>
         </>
       ) : (

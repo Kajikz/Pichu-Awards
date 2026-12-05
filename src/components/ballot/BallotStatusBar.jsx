@@ -27,12 +27,17 @@ export default function BallotStatusBar({ selected, total, canEdit, submitted, d
             </>
           ) : canEdit ? (
             <>
-              <Clock className="h-3.5 w-3.5 text-[#00E5FF]" /> Palpites até {formatDateTime(deadline)}
+              <Clock className="h-3.5 w-3.5 text-[#00E5FF]" />{" "}
+              {deadline ? <>Prazo: {formatDateTime(deadline)}</> : "Votação aberta (sem prazo definido)"}
             </>
           ) : (
             <>
               <Lock className="h-3.5 w-3.5 text-[#F59E0B]" />{" "}
-              {phase === "voting" ? "Somente leitura" : "Palpites encerrados"}
+              {phase === "draft"
+                ? "Votação ainda não abriu"
+                : phase === "voting"
+                  ? "Somente leitura"
+                  : "Palpites encerrados pelo admin"}
             </>
           )}
         </p>

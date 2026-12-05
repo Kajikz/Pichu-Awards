@@ -97,9 +97,9 @@ CREATE TABLE IF NOT EXISTS editions (
   name TEXT NOT NULL,
   year INTEGER NOT NULL,
   tagline TEXT DEFAULT '',
-  event_datetime TEXT NOT NULL,
-  predictions_deadline TEXT NOT NULL,
-  status TEXT NOT NULL DEFAULT 'upcoming' CHECK (status IN ('upcoming', 'live', 'finished')),
+  event_datetime TEXT NOT NULL DEFAULT '',
+  predictions_deadline TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft', 'open', 'locked', 'live', 'finished', 'upcoming')),
   is_current INTEGER NOT NULL DEFAULT 0,
   hero_image TEXT DEFAULT '',
   notes TEXT DEFAULT '',
@@ -376,11 +376,63 @@ function createEntityApi(sqlite, entity) {
   };
 }
 
+// The first schema only allowed upcoming/live/finished. Rebuild the table once
+// so the manual edition status (draft/open/locked/live/finished) works on
+// databases created before that control existed.
+function migrateEditionStatus(sqlite) {
+  const row = sqlite
+    .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'editions'")
+    .get();
+  if (!row?.sql || row.sql.includes("'draft'")) return;
+
+  sqlite.exec("PRAGMA foreign_keys = OFF;");
+  sqlite.exec("BEGIN");
+  try {
+    sqlite.exec(`
+      CREATE TABLE editions_new (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        year INTEGER NOT NULL,
+        tagline TEXT DEFAULT '',
+        event_datetime TEXT NOT NULL DEFAULT '',
+        predictions_deadline TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft', 'open', 'locked', 'live', 'finished', 'upcoming')),
+        is_current INTEGER NOT NULL DEFAULT 0,
+        hero_image TEXT DEFAULT '',
+        notes TEXT DEFAULT '',
+        created_by_id TEXT,
+        created_date TEXT NOT NULL,
+        updated_date TEXT NOT NULL
+      );
+    `);
+    sqlite.exec(`
+      INSERT INTO editions_new (
+        id, name, year, tagline, event_datetime, predictions_deadline, status, is_current,
+        hero_image, notes, created_by_id, created_date, updated_date
+      )
+      SELECT
+        id, name, year, tagline, event_datetime, predictions_deadline, status, is_current,
+        hero_image, notes, created_by_id, created_date, updated_date
+      FROM editions;
+    `);
+    sqlite.exec("DROP TABLE editions;");
+    sqlite.exec("ALTER TABLE editions_new RENAME TO editions;");
+    sqlite.exec("CREATE INDEX IF NOT EXISTS editions_year_idx ON editions(year DESC);");
+    sqlite.exec("COMMIT");
+  } catch (error) {
+    sqlite.exec("ROLLBACK");
+    throw error;
+  } finally {
+    sqlite.exec("PRAGMA foreign_keys = ON;");
+  }
+}
+
 function initialize(sqlite) {
   sqlite.exec("PRAGMA journal_mode = WAL;");
   sqlite.exec("PRAGMA foreign_keys = ON;");
   sqlite.exec("PRAGMA busy_timeout = 5000;");
   sqlite.exec(SCHEMA);
+  migrateEditionStatus(sqlite);
 }
 
 export function createDb(path = process.env.DB_PATH || DEFAULT_DB_PATH) {

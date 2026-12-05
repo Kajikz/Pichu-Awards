@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { toast } from "sonner";
@@ -56,8 +56,10 @@ function BallotPage() {
       }),
     onSuccess: () => {
       toast.success("Votação enviada. Boa sorte!");
+      setConfirmOpen(false);
       queryClient.invalidateQueries({ queryKey: ["ballot"] });
       queryClient.invalidateQueries({ queryKey: ["home"] });
+      queryClient.invalidateQueries({ queryKey: ["members"] });
       queryClient.invalidateQueries({ queryKey: ["profile"] });
       queryClient.invalidateQueries({ queryKey: ["ranking"] });
     },
@@ -78,16 +80,17 @@ function BallotPage() {
   }
 
   const selectedCount = data.categories.filter((category) => picks[category.id]).length;
+  const complete = selectedCount === data.total && data.total > 0;
 
-  const togglePick = (categoryId, nomineeId) =>
-    setPicks((old) => {
-      if (old[categoryId] === nomineeId) {
-        const next = { ...old };
-        delete next[categoryId];
-        return next;
-      }
-      return { ...old, [categoryId]: nomineeId };
-    });
+  function handlePick(categoryId, nomineeId) {
+    if (!data.canEdit) return;
+    setPicks((prev) => ({ ...prev, [categoryId]: nomineeId }));
+  }
+
+  function openSubmit() {
+    if (!complete || mutation.isPending) return;
+    setConfirmOpen(true);
+  }
 
   return (
     <div className="mx-auto max-w-6xl px-5 sm:px-8">
@@ -101,7 +104,12 @@ function BallotPage() {
               <span className="rounded-full border border-white/12 bg-white/[0.04] px-3 py-1 text-[10px] font-semibold uppercase tracking-[0.18em] text-white/50">
                 {selectedCount} de {data.total} categorias
               </span>
-              {!data.revealed && (
+              {data.phase === "draft" && (
+                <span className="inline-flex items-center gap-1.5 text-[10px] uppercase tracking-[0.16em] text-white/35">
+                  <Lock className="h-3 w-3" /> A votação ainda não abriu
+                </span>
+              )}
+              {data.phase !== "draft" && !data.revealed && (
                 <span className="inline-flex items-center gap-1.5 text-[10px] uppercase tracking-[0.16em] text-white/35">
                   <EyeOff className="h-3 w-3" /> Palpites dos amigos em sigilo até o fim da votação
                 </span>
@@ -111,15 +119,41 @@ function BallotPage() {
         />
       </div>
 
+      <div className="mb-4 flex flex-wrap gap-2 text-[10px] uppercase tracking-[0.14em]">
+        {data.canEdit && !data.submitted && (
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-[#F59E0B]/25 bg-[#F59E0B]/10 px-3 py-1 text-[#FCD34D]">
+            <EyeOff className="h-3 w-3" /> Envie sua cédula para ver os palpites de quem já enviou
+          </span>
+        )}
+        {data.submitted && (
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-[#10B981]/25 bg-[#10B981]/10 px-3 py-1 text-[#6EE7B7]">
+            <CheckCircle2 className="h-3 w-3" /> Cédula enviada — você já pode ver os palpites de quem enviou
+          </span>
+        )}
+        {!data.canEdit && !data.submitted && data.revealed && (
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.04] px-3 py-1 text-white/50">
+            <Lock className="h-3 w-3" /> Votação encerrada
+          </span>
+        )}
+        {data.submitted && (
+          <Link
+            to="/participantes"
+            className="inline-flex items-center gap-1.5 rounded-full border border-[#E6C97E]/25 bg-[#E6C97E]/10 px-3 py-1 text-[#E6C97E] transition hover:bg-[#E6C97E]/15"
+          >
+            Ver palpites dos participantes →
+          </Link>
+        )}
+      </div>
+
       <BallotStatusBar
         selected={selectedCount}
         total={data.total}
         canEdit={data.canEdit}
         submitted={data.submitted}
-        deadline={data.edition.predictions_deadline}
+        deadline={data.deadline || data.edition.predictions_deadline}
         phase={data.phase}
         submitting={mutation.isPending}
-        onSubmit={() => setConfirmOpen(true)}
+        onSubmit={openSubmit}
       />
 
       {data.blocked && (
@@ -149,9 +183,16 @@ function BallotPage() {
         </div>
       )}
 
-      {!data.canEdit && !data.blocked && !data.submitted && (
+      {!data.canEdit && !data.blocked && !data.submitted && data.phase !== "draft" && (
         <div className="mb-6 flex items-center gap-2 rounded-xl border border-[#F59E0B]/35 bg-[#F59E0B]/10 px-4 py-3 text-sm text-[#FCD34D]">
           <Lock className="h-4 w-4" /> Os palpites estão encerrados. Suas escolhas ficam guardadas para auditoria.
+        </div>
+      )}
+
+      {data.phase === "draft" && (
+        <div className="mb-6 flex items-center gap-2 rounded-xl border border-white/12 bg-white/[0.03] px-4 py-3 text-sm text-white/55">
+          <Lock className="h-4 w-4" /> O administrador está preparando esta edição. As escolhas serão liberadas quando a
+          votação abrir.
         </div>
       )}
 
@@ -164,7 +205,7 @@ function BallotPage() {
             canEdit={data.canEdit}
             revealed={data.revealed}
             picked={picks[category.id] || null}
-            onPick={(nomineeId) => togglePick(category.id, nomineeId)}
+            onPick={(nomineeId) => handlePick(category.id, nomineeId)}
           />
         ))}
       </div>

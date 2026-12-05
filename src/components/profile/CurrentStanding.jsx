@@ -1,6 +1,7 @@
+import { CheckCircle2, Clock3 } from "lucide-react";
 import { PHASE_LABELS } from "@/lib/scoring";
 
-export default function CurrentStanding({ standing }) {
+export default function CurrentStanding({ standing, submitted = false }) {
   if (!standing) {
     return (
       <div className="rounded-2xl border border-dashed border-white/12 px-5 py-6 text-sm text-white/40">
@@ -18,6 +19,14 @@ export default function CurrentStanding({ standing }) {
           <p className="mt-1.5 font-display text-lg text-white">{standing.editionName}</p>
           <p className="mt-1 text-[10px] uppercase tracking-[0.16em] text-white/35">
             {PHASE_LABELS[standing.phase]} · {standing.selected} de {standing.total} categorias preenchidas
+          </p>
+          <p
+            className={`mt-2 inline-flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.14em] ${
+              submitted ? "text-[#6EE7B7]" : "text-[#FCD34D]"
+            }`}
+          >
+            {submitted ? <CheckCircle2 className="h-3.5 w-3.5" /> : <Clock3 className="h-3.5 w-3.5" />}
+            {submitted ? "Cédula enviada" : "Cédula não enviada"}
           </p>
         </div>
         <div className="flex items-center gap-7">

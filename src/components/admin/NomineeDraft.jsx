@@ -9,7 +9,7 @@ import GameCover from "@/components/shared/GameCover";
 const inline =
   "min-w-0 rounded-md border border-transparent bg-transparent px-2 py-1 text-xs text-white placeholder:text-white/25 outline-none transition hover:border-white/10 focus:border-[#E6C97E]/60 focus:bg-white/[0.04]";
 
-export default function NomineeDraft({ categoryId, onDone, onCancel }) {
+export default function NomineeDraft({ categoryId, onDone, onCancel, onTabNextName }) {
   const save = useServerFn(adminSaveNominee);
   const [form, setForm] = useState({ name: "", subtitle: "", imageUrl: "" });
   const [uploading, setUploading] = useState(false);
@@ -65,9 +65,16 @@ export default function NomineeDraft({ categoryId, onDone, onCancel }) {
       <div className="grid min-w-0 flex-1 gap-1 sm:grid-cols-2">
         <input
           autoFocus
+          data-nominee-name-input="true"
           value={form.name}
           onChange={(event) => setForm((old) => ({ ...old, name: event.target.value }))}
           onBlur={commit}
+          onKeyDown={(event) => {
+            if (event.key !== "Tab" || event.shiftKey) return;
+            if (!form.name.trim()) return;
+            event.preventDefault();
+            onTabNextName?.(event.currentTarget);
+          }}
           placeholder="Nome do jogo ou pessoa"
           className={inline}
         />

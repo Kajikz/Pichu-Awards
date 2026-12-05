@@ -20,9 +20,10 @@ function initials(name = "") {
   );
 }
 
-export default function Avatar({ name, src, size = "md", className }) {
+export default function Avatar({ name, src, size = "md", className, title }) {
   return (
     <span
+      title={title || name || "Participante"}
       className={cn(
         "relative flex shrink-0 items-center justify-center overflow-hidden rounded-full border border-white/15 bg-white/[0.06] font-semibold text-white/80",
         SIZES[size],

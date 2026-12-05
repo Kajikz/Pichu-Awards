@@ -41,7 +41,11 @@ export default function LiveCategoryCard({ category, revealed, isLatest }) {
 
       {announced ? (
         <div className="flex items-center gap-3">
-          <GameCover name={category.winner.name} className="h-16 w-16 shrink-0 rounded-lg border border-[#E6C97E]/40" />
+          <GameCover
+            name={category.winner.name}
+            imageUrl={category.winner.image_url || ""}
+            className="h-16 w-16 shrink-0 rounded-lg border border-[#E6C97E]/40"
+          />
           <div className="min-w-0">
             <p className="flex items-center gap-1.5 text-[9px] font-bold uppercase tracking-[0.2em] text-[#E6C97E]">
               <Trophy className="h-3 w-3" /> vencedor oficial

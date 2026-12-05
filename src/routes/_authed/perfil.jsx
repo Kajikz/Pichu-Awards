@@ -137,7 +137,7 @@ function ProfilePage() {
 
         <section className="space-y-4">
           <ProfileStats stats={data?.stats} />
-          <ProfileHistory history={data?.history} picksLabel="Ver meus palpites" />
+          <ProfileHistory history={data?.history} picksLabel="Ver meus palpites" isMe />
         </section>
       </div>
     </div>

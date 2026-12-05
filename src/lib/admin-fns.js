@@ -13,17 +13,28 @@ export function assertAdmin(user) {
   }
 }
 
+const statusSchema = z.enum(["draft", "open", "locked", "live", "finished", "upcoming"]);
+
 const editionInput = z.object({
   id: z.string().optional(),
   name: z.string().min(2),
   year: z.number().int().min(2020).max(2100),
   tagline: z.string().max(160).optional(),
-  event_datetime: z.string().min(4),
-  predictions_deadline: z.string().min(4),
-  status: z.enum(["upcoming", "live", "finished"]),
+  event_datetime: z.string().optional().default(""),
+  predictions_deadline: z.string().optional().default(""),
+  status: statusSchema,
   is_current: z.boolean(),
   copyFromId: z.string().optional(),
 });
+
+function toIsoOrEmpty(value) {
+  if (!value) return "";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) {
+    throw Object.assign(new Error("Data inválida."), { status: 400 });
+  }
+  return date.toISOString();
+}
 
 export const adminGetOverview = createServerFn({ method: "POST" })
   .middleware([requireUser])
@@ -93,9 +104,9 @@ export const adminSaveEdition = createServerFn({ method: "POST" })
       name: data.name,
       year: data.year,
       tagline: data.tagline || "",
-      event_datetime: new Date(data.event_datetime).toISOString(),
-      predictions_deadline: new Date(data.predictions_deadline).toISOString(),
-      status: data.status,
+      event_datetime: toIsoOrEmpty(data.event_datetime),
+      predictions_deadline: toIsoOrEmpty(data.predictions_deadline),
+      status: data.status === "upcoming" ? "open" : data.status,
       is_current: data.is_current,
     };
 
@@ -155,6 +166,71 @@ export const adminSaveEdition = createServerFn({ method: "POST" })
     });
 
     return { ok: true, id: saved.id };
+  });
+
+export const adminDeleteEdition = createServerFn({ method: "POST" })
+  .middleware([requireUser])
+  .validator(z.object({ editionId: z.string().min(1) }))
+  .handler(async ({ data, context }) => {
+    assertAdmin(context.user);
+    const db = getDb();
+    const edition = await db.entities.Edition.get(data.editionId);
+    if (!edition) throw Object.assign(new Error("Edição não encontrada."), { status: 404 });
+
+    const wasCurrent = !!edition.is_current;
+    const name = edition.name || "Edição";
+
+    await db.entities.AuditLog.deleteMany({ edition_id: data.editionId });
+    await db.entities.Edition.delete(data.editionId);
+
+    let nextEditionId = null;
+    if (wasCurrent) {
+      const remaining = asArray(await db.entities.Edition.filter({}, { sort: "-year", limit: 30 }));
+      if (remaining.length > 0) {
+        const next = remaining[0];
+        if (!next.is_current) await db.entities.Edition.update(next.id, { is_current: true });
+        nextEditionId = next.id;
+      }
+    }
+
+    await db.entities.AuditLog.create({
+      edition_id: null,
+      category_name: name,
+      action: "edição",
+      previous_result: edition.status || "",
+      new_result: "excluída",
+      actor_email: context.user.email,
+      actor_name: context.user.full_name || "",
+      at: new Date().toISOString(),
+    });
+
+    return { ok: true, nextEditionId };
+  });
+
+export const adminSetEditionStatus = createServerFn({ method: "POST" })
+  .middleware([requireUser])
+  .validator(z.object({ editionId: z.string(), status: statusSchema }))
+  .handler(async ({ data, context }) => {
+    assertAdmin(context.user);
+    const db = getDb();
+    const status = data.status === "upcoming" ? "open" : data.status;
+    const edition = await db.entities.Edition.get(data.editionId);
+    if (!edition) throw Object.assign(new Error("Edição não encontrada."), { status: 404 });
+
+    const previous = edition.status || "draft";
+    await db.entities.Edition.update(data.editionId, { status });
+    await db.entities.AuditLog.create({
+      edition_id: data.editionId,
+      category_name: edition.name || "",
+      action: "situação",
+      previous_result: previous,
+      new_result: status,
+      actor_email: context.user.email,
+      actor_name: context.user.full_name || "",
+      at: new Date().toISOString(),
+    });
+
+    return { ok: true, status };
   });
 
 export const adminSaveCategory = createServerFn({ method: "POST" })

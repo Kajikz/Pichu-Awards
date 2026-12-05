@@ -83,14 +83,18 @@ function MemberProfilePage() {
       </section>
 
       <section className="mt-6">
-        <CurrentStanding standing={current} />
+        <CurrentStanding standing={data.current || current} submitted={!!data.participant.submitted} />
       </section>
 
       <section className="mt-8">
         <h2 className="mb-3 text-[10px] font-semibold uppercase tracking-[0.26em] text-[#E6C97E]/80">
           trajetória nas edições
         </h2>
-        <ProfileHistory history={data.history} emptyLabel="Ainda não registrou palpites em nenhuma edição." />
+        <ProfileHistory
+          history={data.history}
+          emptyLabel="Ainda não registrou palpites em nenhuma edição."
+          isMe={!!data.isMe}
+        />
       </section>
     </div>
   );

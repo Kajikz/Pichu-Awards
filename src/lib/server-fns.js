@@ -76,19 +76,52 @@ export const getHome = createServerFn({ method: "POST" })
     const rows = computeLeaderboard({ participants, categories, predictions });
     const mine = predictions.filter((p) => p.user_id === context.user.id);
     const goty = categories.find((c) => c.is_goty) || null;
+    const viewerSubmitted = !!participant.ballot_submitted_at;
+    const isAdmin = context.user.role === "admin";
+
+    const ballotBoard = participants
+      .map((p) => {
+        const submitted = !!p.ballot_submitted_at;
+        const isMe = p.user_id === context.user.id;
+        return {
+          userId: p.user_id,
+          name: p.display_name || "Participante",
+          avatar_url: p.avatar_url || "",
+          submitted,
+          submittedAt: p.ballot_submitted_at || null,
+          isMe,
+          picksCount: predictions.filter((pred) => pred.user_id === p.user_id).length,
+          canViewPicks: isMe || isAdmin || revealed || (viewerSubmitted && submitted),
+        };
+      })
+      .sort(
+        (a, b) =>
+          Number(b.isMe) - Number(a.isMe) ||
+          Number(b.submitted) - Number(a.submitted) ||
+          a.name.localeCompare(b.name, "pt-BR"),
+      );
 
     return {
       edition: editionSummary(edition),
       phase,
       revealed,
-      isAdmin: context.user.role === "admin",
-      participant: { id: participant.id, display_name: participant.display_name, avatar_url: participant.avatar_url || "" },
+      isAdmin,
+      participant: {
+        id: participant.id,
+        display_name: participant.display_name,
+        avatar_url: participant.avatar_url || "",
+        submitted: viewerSubmitted,
+        submittedAt: participant.ballot_submitted_at || null,
+      },
       stats: {
         participants: participants.length,
         selected: mine.length,
+        submittedCount: ballotBoard.filter((p) => p.submitted).length,
         total: categories.length,
         announced: categories.filter((c) => c.winner_nominee_id).length,
       },
+      ballotBoard,
+      canSeeOthers: viewerSubmitted || revealed || isAdmin,
       goty: goty
         ? {
             id: goty.id,
@@ -117,7 +150,7 @@ export const getBallot = createServerFn({ method: "POST" })
   .middleware([requireUser])
   .validator(z.object({}).optional())
   .handler(async ({ context }) => {
-    const { db, edition, categories, nominees, predictions } = await loadState(context);
+    const { db, edition, categories, nominees, predictions, participants } = await loadState(context);
     if (!edition) return { edition: null, categories: [], selectedCount: 0, total: 0 };
 
     const participant = await ensureParticipant(db, context.user);
@@ -126,6 +159,10 @@ export const getBallot = createServerFn({ method: "POST" })
     const submitted = !!participant.ballot_submitted_at;
     const mine = predictions.filter((p) => p.user_id === context.user.id);
     const mineByCategory = new Map(mine.map((p) => [p.category_id, p.nominee_id]));
+    const isAdmin = context.user.role === "admin";
+    const canSeeOthers = revealed || submitted || isAdmin;
+    const participantsByUserId = new Map(participants.map((p) => [p.user_id, p]));
+    const submittedUserIds = new Set(participants.filter((p) => p.ballot_submitted_at).map((p) => p.user_id));
 
     return {
       edition: editionSummary(edition),
@@ -134,7 +171,9 @@ export const getBallot = createServerFn({ method: "POST" })
       blocked: !!participant.blocked,
       submitted,
       submittedAt: participant.ballot_submitted_at || null,
+      deadline: edition.predictions_deadline || null,
       canEdit: phase === "voting" && !participant.blocked && !submitted,
+      canSeeOthers,
       categories: categories.map((c) => ({
         id: c.id,
         name: c.name,
@@ -145,7 +184,25 @@ export const getBallot = createServerFn({ method: "POST" })
         myNomineeId: mineByCategory.get(c.id) || null,
         nominees: nominees
           .filter((n) => n.category_id === c.id)
-          .map((n) => ({ id: n.id, name: n.name, subtitle: n.subtitle || "", image_url: n.image_url || "" })),
+          .map((n) => {
+            const votes = canSeeOthers
+              ? predictions
+                  .filter((p) => p.category_id === c.id && p.nominee_id === n.id && submittedUserIds.has(p.user_id))
+                  .map((p) => {
+                    const person = participantsByUserId.get(p.user_id);
+                    if (!person) return null;
+                    return {
+                      userId: p.user_id,
+                      name: person.display_name || "Participante",
+                      avatar_url: person.avatar_url || "",
+                      isMe: p.user_id === context.user.id,
+                    };
+                  })
+                  .filter(Boolean)
+                  .sort((a, b) => Number(b.isMe) - Number(a.isMe) || a.name.localeCompare(b.name, "pt-BR"))
+              : [];
+            return { id: n.id, name: n.name, subtitle: n.subtitle || "", image_url: n.image_url || "", votes };
+          }),
       })),
       selectedCount: mine.length,
       total: categories.length,
@@ -222,21 +279,67 @@ export const getLeaderboard = createServerFn({ method: "POST" })
   .middleware([requireUser])
   .validator(z.object({ editionId: z.string().optional() }).optional())
   .handler(async ({ data, context }) => {
-    const { edition, categories, predictions, participants } = await loadState(context, data?.editionId);
+    const { edition, categories, nominees, predictions, participants } = await loadState(context, data?.editionId);
     if (!edition) return { edition: null, rows: [], revealed: false, announced: 0, total: 0 };
 
     const rows = computeLeaderboard({ participants, categories, predictions });
     const me = rows.find((r) => r.user_id === context.user.id) || null;
+    const viewer = participants.find((p) => p.user_id === context.user.id) || null;
+    const viewerSubmitted = !!viewer?.ballot_submitted_at;
+    const revealed = isRevealed(edition);
+    const isAdmin = context.user.role === "admin";
+    const canSeeOthers = revealed || viewerSubmitted || isAdmin;
+    const nomineesById = new Map(nominees.map((n) => [n.id, n]));
 
     return {
       edition: editionSummary(edition),
       phase: resolvePhase(edition, categories),
-      revealed: isRevealed(edition),
+      revealed,
       announced: categories.filter((c) => c.winner_nominee_id).length,
       total: categories.length,
-      rows: rows.map(({ picks, ...row }) => row),
-      me,
+      rows: rows.map(({ picks, ...row }) => {
+        const canSeeRow = canSeeOthers || row.user_id === context.user.id;
+        const pickDetails = canSeeRow
+          ? categories.map((category) => {
+              const nomineeId = picks[category.id];
+              if (!nomineeId) return null;
+              const nominee = nomineesById.get(nomineeId);
+              return {
+                categoryId: category.id,
+                categoryName: category.name,
+                points: category.points || 1,
+                nomineeName: nominee?.name || predictions.find((p) => p.user_id === row.user_id && p.category_id === category.id)?.nominee_name || "",
+                winnerName: category.winner_nominee_name || "",
+                correct: category.winner_nominee_id ? category.winner_nominee_id === nomineeId : null,
+                announced: !!category.winner_nominee_id,
+              };
+            }).filter(Boolean)
+          : [];
+        return { ...row, picks: pickDetails, canSeePicks: canSeeRow };
+      }),
+      me: me
+        ? {
+            ...me,
+            picks: categories
+              .map((category) => {
+                const nomineeId = me.picks[category.id];
+                if (!nomineeId) return null;
+                const nominee = nomineesById.get(nomineeId);
+                return {
+                  categoryId: category.id,
+                  categoryName: category.name,
+                  points: category.points || 1,
+                  nomineeName: nominee?.name || "",
+                  winnerName: category.winner_nominee_name || "",
+                  correct: category.winner_nominee_id ? category.winner_nominee_id === nomineeId : null,
+                  announced: !!category.winner_nominee_id,
+                };
+              })
+              .filter(Boolean),
+          }
+        : null,
       lastAnnounced: lastAnnouncedCategory(categories),
+      canSeeOthers,
     };
   });
 
@@ -263,18 +366,27 @@ export const getLive = createServerFn({ method: "POST" })
           else misses.push(name);
         }
       }
+      const categoryNominees = nominees
+        .filter((n) => n.category_id === category.id)
+        .map((n) => ({ id: n.id, name: n.name, image_url: n.image_url || "", subtitle: n.subtitle || "" }));
+      const winnerNominee = category.winner_nominee_id
+        ? categoryNominees.find((n) => n.id === category.winner_nominee_id)
+        : null;
       return {
         id: category.id,
         name: category.name,
         points: category.points || 1,
         order_index: category.order_index || 0,
         winner: category.winner_nominee_id
-          ? { id: category.winner_nominee_id, name: category.winner_nominee_name || "" }
+          ? {
+              id: category.winner_nominee_id,
+              name: category.winner_nominee_name || winnerNominee?.name || "",
+              image_url: winnerNominee?.image_url || "",
+              subtitle: winnerNominee?.subtitle || "",
+            }
           : null,
         announced_at: category.announced_at || null,
-        nominees: nominees
-          .filter((n) => n.category_id === category.id)
-          .map((n) => ({ id: n.id, name: n.name, image_url: n.image_url || "", subtitle: n.subtitle || "" })),
+        nominees: categoryNominees,
         hits: hits.sort((a, b) => a.localeCompare(b, "pt-BR")),
         misses: misses.sort((a, b) => a.localeCompare(b, "pt-BR")),
       };
@@ -301,29 +413,103 @@ export const getFinalResult = createServerFn({ method: "POST" })
 
     const rows = computeLeaderboard({ participants, categories, predictions });
     const announced = categories.filter((c) => c.winner_nominee_id);
-    const nameById = new Map(nominees.map((n) => [n.id, n.name]));
     const bestAccuracy = [...rows].filter((r) => r.decided >= 3).sort((a, b) => b.accuracy - a.accuracy)[0] || null;
+    const viewer = participants.find((p) => p.user_id === context.user.id) || null;
+    const viewerSubmitted = !!viewer?.ballot_submitted_at;
+    const revealed = isRevealed(edition);
+    const isAdmin = context.user.role === "admin";
+    const canSeeOthers = revealed || viewerSubmitted || isAdmin;
+    const nomineesById = new Map(nominees.map((n) => [n.id, n]));
+    const participantsByUserId = new Map(participants.map((p) => [p.user_id, p]));
 
     return {
       edition: editionSummary(edition),
       phase: resolvePhase(edition, categories),
-      revealed: isRevealed(edition),
+      revealed,
       complete: categories.length > 0 && announced.length === categories.length,
       announced: announced.length,
       total: categories.length,
-      rows: rows.map(({ picks, ...row }) => row),
+      rows: rows.map(({ picks, ...row }) => {
+        const canSeeRow = canSeeOthers || row.user_id === context.user.id;
+        const pickDetails = canSeeRow
+          ? categories.map((category) => {
+              const nomineeId = picks[category.id];
+              if (!nomineeId) return null;
+              const nominee = nomineesById.get(nomineeId);
+              return {
+                categoryId: category.id,
+                categoryName: category.name,
+                points: category.points || 1,
+                nomineeName: nominee?.name || predictions.find((p) => p.user_id === row.user_id && p.category_id === category.id)?.nominee_name || "",
+                winnerName: category.winner_nominee_name || "",
+                correct: category.winner_nominee_id ? category.winner_nominee_id === nomineeId : null,
+                announced: !!category.winner_nominee_id,
+              };
+            }).filter(Boolean)
+          : [];
+        return { ...row, picks: pickDetails, canSeePicks: canSeeRow };
+      }),
       gotyWinners: rows.filter((r) => r.gotyHit).map((r) => r.name),
       bestAccuracy: bestAccuracy ? { name: bestAccuracy.name, accuracy: bestAccuracy.accuracy, hits: bestAccuracy.hits } : null,
       totalPoints: rows.reduce((sum, r) => sum + r.points, 0),
       results: [...categories]
         .sort((a, b) => (a.order_index || 0) - (b.order_index || 0))
-        .map((c) => ({
-          id: c.id,
-          name: c.name,
-          points: c.points || 1,
-          winner: c.winner_nominee_name || (c.winner_nominee_id ? nameById.get(c.winner_nominee_id) : "") || "",
-          announced_at: c.announced_at || null,
-        })),
+        .map((c) => {
+          const categoryNominees = nominees
+            .filter((n) => n.category_id === c.id)
+            .sort((a, b) => (a.order_index || 0) - (b.order_index || 0) || (a.name || "").localeCompare(b.name || "", "pt-BR"));
+          const catPreds = predictions.filter((p) => p.category_id === c.id);
+          const announcedCategory = !!c.winner_nominee_id;
+          const winnerNominee = c.winner_nominee_id ? nomineesById.get(c.winner_nominee_id) : null;
+          const nomineeList = categoryNominees.map((n) => {
+            const votes = catPreds
+              .filter((p) => p.nominee_id === n.id)
+              .map((p) => {
+                const person = participantsByUserId.get(p.user_id);
+                if (!person) return null;
+                return {
+                  userId: p.user_id,
+                  name: person.display_name || "Participante",
+                  avatar_url: person.avatar_url || "",
+                  isMe: p.user_id === context.user.id,
+                };
+              })
+              .filter(Boolean)
+              .filter((v) => canSeeOthers || v.isMe)
+              .sort((a, b) => (Number(b.isMe) - Number(a.isMe)) || a.name.localeCompare(b.name, "pt-BR"));
+            return {
+              id: n.id,
+              name: n.name,
+              image_url: n.image_url || "",
+              subtitle: n.subtitle || "",
+              isWinner: announcedCategory && c.winner_nominee_id === n.id,
+              votes,
+            };
+          });
+          const correctVoters = announcedCategory
+            ? (nomineeList.find((n) => n.id === c.winner_nominee_id)?.votes || [])
+            : [];
+          return {
+            id: c.id,
+            name: c.name,
+            points: c.points || 1,
+            announced: announcedCategory,
+            winner: winnerNominee
+              ? {
+                  id: winnerNominee.id,
+                  name: winnerNominee.name || c.winner_nominee_name || "",
+                  image_url: winnerNominee.image_url || "",
+                  subtitle: winnerNominee.subtitle || "",
+                }
+              : c.winner_nominee_name
+                ? { id: c.winner_nominee_id || "", name: c.winner_nominee_name, image_url: "", subtitle: "" }
+                : null,
+            announced_at: c.announced_at || null,
+            nominees: nomineeList,
+            correctVoters,
+          };
+        }),
+      canSeeOthers,
     };
   });
 
@@ -385,9 +571,26 @@ export const getProfile = createServerFn({ method: "POST" })
       const user = users.find((u) => u.id === targetUserId);
       if (!user) return { participant: null, isMe, isAdmin, email: "", stats: null, history: [] };
       const name = user.full_name || (user.email || "").split("@")[0];
-      participants.push({ id: `pending-${user.id}`, user_id: user.id, display_name: name, avatar_url: "" });
-      participant = { id: null, display_name: name, avatar_url: "", blocked: false, created_date: user.created_date || null };
+      participants.push({
+        id: `pending-${user.id}`,
+        user_id: user.id,
+        display_name: name,
+        avatar_url: "",
+        ballot_submitted_at: null,
+      });
+      participant = {
+        id: null,
+        display_name: name,
+        avatar_url: "",
+        blocked: false,
+        created_date: user.created_date || null,
+        ballot_submitted_at: null,
+      };
     }
+
+    const viewer = participants.find((p) => p.user_id === context.user.id) || null;
+    const viewerSubmitted = !!viewer?.ballot_submitted_at;
+    const targetSubmitted = !!participant.ballot_submitted_at;
 
     const editions = asArray(await db.entities.Edition.filter({}, { sort: "-year", limit: 20 }));
     const history = [];
@@ -412,7 +615,19 @@ export const getProfile = createServerFn({ method: "POST" })
       );
       const rows = computeLeaderboard({ participants, categories, predictions });
       const row = rows.find((r) => r.user_id === targetUserId);
-      const revealed = isRevealed(edition) || isMe || isAdmin;
+      const deadlinePassed = isRevealed(edition);
+      const revealed = isMe || isAdmin || deadlinePassed || (viewerSubmitted && targetSubmitted);
+      const visibility = isMe
+        ? "self"
+        : isAdmin
+          ? "admin"
+          : deadlinePassed
+            ? "deadline"
+            : viewerSubmitted && targetSubmitted
+              ? "mutual"
+              : !viewerSubmitted
+                ? "viewer_pending"
+                : "target_pending";
 
       const picks = revealed
         ? mine.map((p) => {
@@ -434,6 +649,9 @@ export const getProfile = createServerFn({ method: "POST" })
         isCurrent: !!edition.is_current,
         phase: resolvePhase(edition, categories),
         revealed,
+        visibility,
+        targetSubmitted,
+        viewerSubmitted,
         selected: mine.length,
         total: categories.length,
         points: row?.points || 0,
@@ -459,6 +677,7 @@ export const getProfile = createServerFn({ method: "POST" })
 
     const decided = stats.hits + stats.misses;
     stats.accuracy = decided ? Math.round((stats.hits / decided) * 100) : 0;
+    const current = history.find((entry) => entry.isCurrent) || null;
 
     return {
       participant: {
@@ -467,12 +686,16 @@ export const getProfile = createServerFn({ method: "POST" })
         avatar_url: participant.avatar_url || "",
         blocked: !!participant.blocked,
         since: participant.created_date || null,
+        submitted: targetSubmitted,
+        submittedAt: participant.ballot_submitted_at || null,
       },
       isMe,
       isAdmin,
       email: isMe ? context.user.email : "",
       stats,
       history,
+      current,
+      viewerSubmitted,
     };
   });
 
@@ -497,18 +720,34 @@ export const getMembers = createServerFn({ method: "POST" })
         user_id: user.id,
         display_name: user.full_name || (user.email || "").split("@")[0],
         avatar_url: "",
+        ballot_submitted_at: null,
       });
     }
 
+    const viewer = participants.find((p) => p.user_id === context.user.id) || null;
+    const viewerSubmitted = !!viewer?.ballot_submitted_at;
+    const isAdmin = context.user.role === "admin";
+
+    const currentPredictions = current
+      ? asArray(await db.entities.Prediction.filter({ edition_id: current.id }, { limit: 5000 }))
+      : [];
+    const currentCategories = current
+      ? asArray(await db.entities.Category.filter({ edition_id: current.id }, { sort: "order_index", limit: 200 }))
+      : [];
+    const currentPhase = current ? resolvePhase(current, currentCategories) : "voting";
+    const deadlinePassed = current ? isRevealed(current) : false;
+
     const agg = new Map();
     for (const edition of editions) {
-      const predictions = asArray(await db.entities.Prediction.filter({ edition_id: edition.id }, { limit: 5000 }));
-      if (!predictions.length) continue;
-      const categories = asArray(
-        await db.entities.Category.filter({ edition_id: edition.id }, { sort: "order_index", limit: 200 }),
-      );
-      const rows = computeLeaderboard({ participants, categories, predictions });
       const isCurrent = current?.id === edition.id;
+      const predictions = isCurrent
+        ? currentPredictions
+        : asArray(await db.entities.Prediction.filter({ edition_id: edition.id }, { limit: 5000 }));
+      if (!predictions.length) continue;
+      const categories = isCurrent
+        ? currentCategories
+        : asArray(await db.entities.Category.filter({ edition_id: edition.id }, { sort: "order_index", limit: 200 }));
+      const rows = computeLeaderboard({ participants, categories, predictions });
       const phase = resolvePhase(edition, categories);
 
       for (const row of rows) {
@@ -527,11 +766,17 @@ export const getMembers = createServerFn({ method: "POST" })
     const members = participants
       .map((p) => {
         const entry = agg.get(p.user_id) || {};
+        const submitted = !!p.ballot_submitted_at;
+        const isMe = p.user_id === context.user.id;
         return {
           userId: p.user_id,
           name: p.display_name || "Participante",
           avatar_url: p.avatar_url || "",
-          isMe: p.user_id === context.user.id,
+          isMe,
+          submitted,
+          submittedAt: p.ballot_submitted_at || null,
+          picksCount: currentPredictions.filter((pred) => pred.user_id === p.user_id).length,
+          canViewPicks: isMe || isAdmin || deadlinePassed || (viewerSubmitted && submitted),
           editions: entry.editions || 0,
           totalPoints: entry.points || 0,
           hits: entry.hits || 0,
@@ -541,6 +786,8 @@ export const getMembers = createServerFn({ method: "POST" })
       })
       .sort(
         (a, b) =>
+          Number(b.isMe) - Number(a.isMe) ||
+          Number(b.submitted) - Number(a.submitted) ||
           (b.current?.points || 0) - (a.current?.points || 0) ||
           b.totalPoints - a.totalPoints ||
           a.name.localeCompare(b.name, "pt-BR"),
@@ -549,8 +796,13 @@ export const getMembers = createServerFn({ method: "POST" })
     return {
       members,
       meUserId: context.user.id,
+      viewerSubmitted,
+      canSeeOthers: viewerSubmitted || deadlinePassed || isAdmin,
       editionName: current?.name || "",
       editionYear: current?.year || null,
+      phase: currentPhase,
+      deadlinePassed,
+      totalCategories: currentCategories.length,
     };
   });
 

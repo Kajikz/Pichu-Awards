@@ -1,10 +1,49 @@
-import { Check, X, Clock, Lock } from "lucide-react";
+import { Link } from "@tanstack/react-router";
+import { Check, X, Clock, Lock, EyeOff } from "lucide-react";
 import { PHASE_LABELS } from "@/lib/scoring";
+
+function VisibilityNote({ entry, isMe }) {
+  if (entry.revealed) return null;
+
+  if (!entry.targetSubmitted) {
+    return (
+      <p className="mt-4 flex items-center gap-2 rounded-lg border border-[#F59E0B]/20 bg-[#F59E0B]/[0.06] px-3 py-2 text-[11px] text-[#FCD34D]/90">
+        <EyeOff className="h-3.5 w-3.5 shrink-0" /> Este participante ainda não enviou os palpites desta edição.
+      </p>
+    );
+  }
+
+  if (entry.visibility === "viewer_pending") {
+    return (
+      <div className="mt-4 rounded-lg border border-white/10 bg-white/[0.03] px-3 py-3 text-[11px] text-white/55">
+        <p className="flex items-center gap-2">
+          <Lock className="h-3.5 w-3.5 shrink-0 text-[#E6C97E]" /> Envie seus palpites para ver as escolhas deste
+          participante.
+        </p>
+        {!isMe && (
+          <Link
+            to="/palpites"
+            className="mt-2 inline-flex text-[10px] font-semibold uppercase tracking-[0.16em] text-[#E6C97E] hover:text-[#F3DEA8]"
+          >
+            Ir para meus palpites →
+          </Link>
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <p className="mt-4 flex items-center gap-2 text-[11px] text-white/35">
+      <Lock className="h-3.5 w-3.5 shrink-0" /> Os palpites ficam visíveis após o envio ou quando o prazo encerrar.
+    </p>
+  );
+}
 
 export default function ProfileHistory({
   history = [],
   emptyLabel = "Nenhum palpite registrado ainda.",
   picksLabel = "Ver palpites",
+  isMe = false,
 }) {
   if (!history.length) {
     return (
@@ -31,6 +70,9 @@ export default function ProfileHistory({
               <p className="mt-1 text-[10px] uppercase tracking-[0.18em] text-white/35">
                 {PHASE_LABELS[entry.phase]} · {entry.selected}/{entry.total} categorias · {entry.position}º lugar
               </p>
+              <p className="mt-1.5 text-[10px] uppercase tracking-[0.14em] text-white/30">
+                {entry.targetSubmitted ? "Cédula enviada" : "Cédula não enviada"}
+              </p>
             </div>
             <div className="flex items-baseline gap-4 text-xs">
               <span className="text-[#10B981]">{entry.hits} acertos</span>
@@ -40,8 +82,8 @@ export default function ProfileHistory({
           </div>
 
           {entry.revealed ? (
-            <details className="group mt-3">
-              <summary className="cursor-pointer text-[11px] font-semibold uppercase tracking-[0.16em] text-white/40 transition hover:text-[#E6C97E]">
+            <details className="group mt-4" open={entry.isCurrent}>
+              <summary className="cursor-pointer text-[11px] font-semibold uppercase tracking-[0.16em] text-[#E6C97E]/80 transition hover:text-[#E6C97E]">
                 {picksLabel}
               </summary>
               <ul className="mt-3 space-y-1.5">
@@ -56,14 +98,15 @@ export default function ProfileHistory({
                     )}
                     <span className="min-w-0 flex-1 truncate text-white/50">{pick.categoryName}</span>
                     <span className="truncate font-medium text-white/80">{pick.nomineeName}</span>
+                    {pick.winnerName && pick.correct === false && (
+                      <span className="hidden truncate text-[11px] text-white/30 sm:inline">({pick.winnerName})</span>
+                    )}
                   </li>
                 ))}
               </ul>
             </details>
           ) : (
-            <p className="mt-3 flex items-center gap-2 text-[11px] text-white/30">
-              <Lock className="h-3 w-3" /> Os palpites ficam visíveis quando a cerimônia começar.
-            </p>
+            <VisibilityNote entry={entry} isMe={isMe} />
           )}
         </article>
       ))}

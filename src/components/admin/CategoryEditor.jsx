@@ -57,8 +57,22 @@ export default function CategoryEditor({ category, editionId, index, dragHandleP
   const set = (key) => (event) =>
     setForm((old) => ({ ...old, [key]: event.target.type === "checkbox" ? event.target.checked : event.target.value }));
 
+  const handleNomineeNameTab = (currentInput) => {
+    const container = currentInput.closest("[data-category-editor]");
+    const scope = container || document;
+    const inputs = Array.from(scope.querySelectorAll('[data-nominee-name-input="true"]'));
+    const indexOfCurrent = inputs.indexOf(currentInput);
+    const next = indexOfCurrent >= 0 ? inputs[indexOfCurrent + 1] : null;
+    if (next) {
+      next.focus();
+      return;
+    }
+    setDrafts((old) => [...old, { key: `draft-${Date.now()}-${Math.random().toString(36).slice(2)}` }]);
+  };
+
   return (
     <div
+      data-category-editor={category.id}
       className={cn(
         "rounded-xl border bg-[#0D0F13]/80 transition",
         isDragging ? "border-[#E6C97E]/60 shadow-lg" : "border-white/10",
@@ -133,13 +147,19 @@ export default function CategoryEditor({ category, editionId, index, dragHandleP
 
           <div className="mt-3 space-y-1.5">
             {category.nominees.map((nominee) => (
-              <NomineeRow key={nominee.id} nominee={nominee} categoryId={category.id} />
+              <NomineeRow
+                key={nominee.id}
+                nominee={nominee}
+                categoryId={category.id}
+                onTabNextName={handleNomineeNameTab}
+              />
             ))}
 
             {drafts.map((draft) => (
               <NomineeDraft
                 key={draft.key}
                 categoryId={category.id}
+                onTabNextName={handleNomineeNameTab}
                 onDone={() => {
                   setDrafts((old) => old.filter((item) => item.key !== draft.key));
                   refresh();

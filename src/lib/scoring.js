@@ -2,34 +2,70 @@
  * Regras puras do bolão: fase do evento, visibilidade dos palpites e cálculo do ranking.
  * A pontuação é sempre derivada dos palpites + resultados oficiais (nunca acumulada),
  * então corrigir um resultado nunca duplica pontos.
+ *
+ * A "situação" (status) escolhida pelo administrador é a fonte da verdade.
+ * As datas funcionam apenas como agenda e como fallback para edições legadas.
  */
 
 export const PHASE_LABELS = {
+  draft: "Em preparação",
   voting: "Votação aberta",
   locked: "Palpites encerrados",
   live: "Transmissão ao vivo",
   finished: "Bolão encerrado",
 };
 
+export const STATUS_LABELS = {
+  draft: "Em preparação",
+  open: "Votação aberta",
+  locked: "Palpites encerrados",
+  live: "Ao vivo",
+  finished: "Encerrada",
+};
+
+const VALID_STATUSES = ["draft", "open", "locked", "live", "finished"];
+
+/** Normaliza a situação da edição. "upcoming" é legado e usa o fallback por datas. */
+export function normalizeEditionStatus(status) {
+  if (VALID_STATUSES.includes(status)) return status;
+  if (status === "upcoming") return "upcoming";
+  return "draft";
+}
+
 export function resolvePhase(edition, categories = []) {
-  if (!edition) return "voting";
+  if (!edition) return "draft";
+  const status = normalizeEditionStatus(edition.status);
+  const announced = categories.filter((c) => c.winner_nominee_id).length;
+  const allAnnounced = categories.length > 0 && announced === categories.length;
+
+  // Controle manual do administrador.
+  if (status === "finished" || allAnnounced) return "finished";
+  if (status === "live") return "live";
+  if (status === "locked") return "locked";
+  if (status === "open") return "voting";
+  if (status === "draft") return "draft";
+
+  // Fallback legado ("upcoming" ou sem situação): comportamento antigo por datas.
   const now = Date.now();
   const start = edition.event_datetime ? new Date(edition.event_datetime).getTime() : null;
   const deadline = edition.predictions_deadline ? new Date(edition.predictions_deadline).getTime() : null;
-  const announced = categories.filter((c) => c.winner_nominee_id).length;
-
-  if (edition.status === "finished") return "finished";
-  if (start !== null && now >= start) {
-    if (categories.length > 0 && announced === categories.length) return "finished";
-    return "live";
-  }
+  if (start !== null && now >= start) return "live";
   if (deadline !== null && now >= deadline) return "locked";
   return "voting";
 }
 
-/** Os palpites de todos só são liberados quando a votação do bolão é encerrada. */
+/**
+ * Palpites alheios ficam liberados quando o administrador encerra a votação
+ * (ou quando a cerimônia começa). A visibilidade "enviei, então vejo quem enviou"
+ * é aplicada nas consultas, comparando as cédulas dos participantes.
+ */
 export function isRevealed(edition) {
   if (!edition) return false;
+  const status = normalizeEditionStatus(edition.status);
+  if (["locked", "live", "finished"].includes(status)) return true;
+  if (status === "draft" || status === "open") return false;
+
+  // Fallback legado ("upcoming").
   const now = Date.now();
   const deadline = edition.predictions_deadline ? new Date(edition.predictions_deadline).getTime() : null;
   const start = edition.event_datetime ? new Date(edition.event_datetime).getTime() : null;
