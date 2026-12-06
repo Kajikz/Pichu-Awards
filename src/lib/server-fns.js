@@ -597,7 +597,11 @@ export const getProfile = createServerFn({ method: "POST" })
     const isMe = targetUserId === context.user.id;
     const isAdmin = context.user.role === "admin";
 
-    const participants = asArray(await db.entities.Participant.list());
+    const [participants, editions, currentEditionRow] = await Promise.all([
+      db.entities.Participant.list().then(asArray),
+      db.entities.Edition.filter({}, { sort: "-year", limit: 20 }).then(asArray),
+      currentEdition(db),
+    ]);
     let participant = participants.find((p) => p.user_id === targetUserId) || null;
 
     if (!participant && isMe) {
@@ -625,12 +629,10 @@ export const getProfile = createServerFn({ method: "POST" })
       };
     }
 
-    const currentSubmissions = current ? await listSubmissions(db, current.id) : [];
+    const currentSubmissions = currentEditionRow ? await listSubmissions(db, currentEditionRow.id) : [];
     const currentSubmissionsByUser = submissionByUser(currentSubmissions);
     const viewerSubmitted = !!currentSubmissionsByUser.get(context.user.id);
     const targetSubmitted = !!currentSubmissionsByUser.get(targetUserId);
-
-    const editions = asArray(await db.entities.Edition.filter({}, { sort: "-year", limit: 20 }));
     const history = [];
     const stats = {
       editionsPlayed: 0,
@@ -742,24 +744,13 @@ export const getMembers = createServerFn({ method: "POST" })
   .validator(z.object({}).optional())
   .handler(async ({ context }) => {
     const db = getDb();
-    const [participantsRaw, users, editions, current] = await Promise.all([
+    const [participantsRaw, editions, current] = await Promise.all([
       db.entities.Participant.list().then(asArray),
-      db.entities.User.list().then(asArray),
       db.entities.Edition.filter({}, { sort: "-year", limit: 20 }).then(asArray),
       currentEdition(db),
     ]);
 
     const participants = [...participantsRaw];
-    const known = new Set(participants.map((p) => p.user_id));
-    for (const user of users) {
-      if (known.has(user.id)) continue;
-      participants.push({
-        id: `pending-${user.id}`,
-        user_id: user.id,
-        display_name: user.full_name || (user.email || "").split("@")[0],
-        avatar_url: "",
-      });
-    }
 
     const isAdmin = context.user.role === "admin";
 

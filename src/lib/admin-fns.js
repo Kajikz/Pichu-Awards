@@ -522,7 +522,80 @@ export const adminRemoveParticipant = createServerFn({ method: "POST" })
     assertAdmin(context.user);
     const db = getDb();
     await db.entities.Prediction.deleteMany({ user_id: data.userId });
+    if (db?.entities?.BallotSubmission) {
+      await db.entities.BallotSubmission.deleteMany({ user_id: data.userId }).catch(() => {});
+    }
     await db.entities.Participant.delete(data.participantId);
+    return { ok: true };
+  });
+
+export const adminGetUsers = createServerFn({ method: "POST" })
+  .middleware([requireUser])
+  .validator(z.object({}).optional())
+  .handler(async ({ context }) => {
+    assertAdmin(context.user);
+    const db = getDb();
+    const [users, participants] = await Promise.all([
+      db.entities.User.list().then(asArray),
+      db.entities.Participant.list().then(asArray),
+    ]);
+    const participantByUserId = new Map(participants.map((p) => [p.user_id, p]));
+
+    const rows = users
+      .map((user) => {
+        const participant = participantByUserId.get(user.id);
+        return {
+          id: user.id,
+          name: user.full_name || (user.email || "").split("@")[0] || "Usuário",
+          email: user.email || "",
+          role: user.role || "user",
+          createdAt: user.created_date || null,
+          isMe: user.id === context.user.id,
+          participantId: participant?.id || null,
+          blocked: !!participant?.blocked,
+          hasParticipant: !!participant,
+        };
+      })
+      .sort(
+        (a, b) =>
+          Number(b.isMe) - Number(a.isMe) ||
+          Number(a.role !== "admin") - Number(b.role !== "admin") ||
+          a.name.localeCompare(b.name, "pt-BR"),
+      );
+
+    return { rows };
+  });
+
+export const adminDeleteUser = createServerFn({ method: "POST" })
+  .middleware([requireUser])
+  .validator(z.object({ userId: z.string() }))
+  .handler(async ({ data, context }) => {
+    assertAdmin(context.user);
+    if (data.userId === context.user.id) {
+      throw Object.assign(new Error("Você não pode excluir a própria conta por aqui."), { status: 400 });
+    }
+    const db = getDb();
+    const users = asArray(await db.entities.User.list());
+    const target = users.find((u) => u.id === data.userId);
+    if (!target) throw Object.assign(new Error("Usuário não encontrado."), { status: 404 });
+    if (target.role === "admin") {
+      throw Object.assign(new Error("Não é possível excluir uma conta de administrador."), { status: 400 });
+    }
+
+    // Best-effort cleanup for records without FK cascade.
+    await db.entities.Prediction.deleteMany({ user_id: data.userId }).catch(() => {});
+    if (db?.entities?.BallotSubmission) {
+      await db.entities.BallotSubmission.deleteMany({ user_id: data.userId }).catch(() => {});
+    }
+    await db.entities.Participant.deleteMany({ user_id: data.userId }).catch(() => {});
+    if (db?.entities?.Session) {
+      await db.entities.Session.deleteMany({ user_id: data.userId }).catch(() => {});
+    }
+    if (db?.entities?.ArchiveSession) {
+      // archive sessions are not user-owned; nothing to do
+    }
+
+    await db.entities.User.delete(data.userId);
     return { ok: true };
   });
 

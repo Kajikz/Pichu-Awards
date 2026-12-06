@@ -5,6 +5,7 @@ const TABS = [
   { to: "/admin", label: "Resultados" },
   { to: "/admin/categorias", label: "Categorias" },
   { to: "/admin/participantes", label: "Participantes" },
+  { to: "/admin/usuarios", label: "Usuários" },
   { to: "/admin/acervo", label: "Acervo" },
   { to: "/admin/auditoria", label: "Auditoria" },
 ];
