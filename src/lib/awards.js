@@ -1,4 +1,4 @@
-import { computeLeaderboard } from "@/lib/scoring";
+import { computeLeaderboard, normalizeEditionStatus } from "@/lib/scoring";
 
 export const SPECIAL_AWARDS = [
   { key: "grande_campeao", name: "O Grande Campeão", icon: "crown", tone: "gold", description: "Primeiro colocado no ranking final da edição.", criterion: "1º lugar no ranking (critérios de desempate do bolão)." },
@@ -35,6 +35,30 @@ export const MEDAL_DEFINITIONS = [
 
 export const AWARD_BY_KEY = new Map(SPECIAL_AWARDS.map((a) => [a.key, a]));
 export const MEDAL_BY_KEY = new Map(MEDAL_DEFINITIONS.map((m) => [m.key, m]));
+
+/**
+ * A situação "Encerrada" é a única que libera a revelação dos premiados.
+ * A fase "finished" calculada pelos resultados (todas as categorias anunciadas)
+ * não basta: o admin pode ainda estar no meio da transmissão.
+ */
+export function areEditionAwardsRevealed(edition) {
+  return normalizeEditionStatus(edition?.status) === "finished";
+}
+
+/** Esconde os vencedores mantendo o line-up de prêmios/medalhas para a prévia pública. */
+export function lockAwardsState(state) {
+  if (!state) return state;
+  const lock = (item) => ({ ...item, winners: [], hidden: true });
+  return {
+    ...state,
+    awards: (state.awards || []).map(lock),
+    medals: (state.medals || []).map(lock),
+    stats: null,
+    meta: null,
+    logs: [],
+    evaluation: undefined,
+  };
+}
 
 const asArray = (value) => (Array.isArray(value) ? value : value?.items || []);
 

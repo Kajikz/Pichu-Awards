@@ -4,7 +4,7 @@ import { requireUser } from "@/lib/auth-middleware";
 import { getDb } from "@/lib/db.server";
 import { computeLeaderboard, isRevealed, resolvePhase } from "@/lib/scoring";
 import { computeAndSyncEditionAwards, getEditionAwardsState } from "@/lib/awards-server";
-import { SPECIAL_AWARDS, MEDAL_DEFINITIONS } from "@/lib/awards";
+import { SPECIAL_AWARDS, MEDAL_DEFINITIONS, areEditionAwardsRevealed, lockAwardsState } from "@/lib/awards";
 
 const asArray = (value) => (Array.isArray(value) ? value : value?.items || []);
 
@@ -479,6 +479,10 @@ export const getFinalResult = createServerFn({ method: "POST" })
       await computeAndSyncEditionAwards(db, edition.id, { reason: "auto-result-view" }).catch(() => {});
       awardsState = await getEditionAwardsState(db, edition.id).catch(() => null);
     }
+    // The public result page only reveals winners after the admin marks the
+    // edition as "finished" — all categories announced is not enough.
+    const awardsRevealed = areEditionAwardsRevealed(edition);
+    const publicAwardsState = awardsRevealed ? awardsState : lockAwardsState(awardsState);
 
     return {
       edition: editionSummary(edition),
@@ -510,10 +514,11 @@ export const getFinalResult = createServerFn({ method: "POST" })
       gotyWinners: rows.filter((r) => r.gotyHit).map((r) => r.name),
       bestAccuracy: bestAccuracy ? { name: bestAccuracy.name, accuracy: bestAccuracy.accuracy, hits: bestAccuracy.hits } : null,
       totalPoints: rows.reduce((sum, r) => sum + r.points, 0),
-      awards: awardsState?.awards || [],
-      medals: awardsState?.medals || [],
-      awardStats: awardsState?.stats || null,
-      awardMeta: awardsState?.meta || null,
+      awardsRevealed,
+      awards: publicAwardsState?.awards || [],
+      medals: publicAwardsState?.medals || [],
+      awardStats: awardsRevealed ? awardsState?.stats || null : null,
+      awardMeta: awardsRevealed ? awardsState?.meta || null : null,
       results: [...categories]
         .sort((a, b) => (a.order_index || 0) - (b.order_index || 0))
         .map((c) => {
@@ -635,7 +640,7 @@ export const getProfile = createServerFn({ method: "POST" })
     if (!participant) {
       const users = asArray(await db.entities.User.list());
       const user = users.find((u) => u.id === targetUserId);
-      if (!user) return { participant: null, isMe, isAdmin, email: "", stats: null, history: [] };
+      if (!user) return { participant: null, isMe, isAdmin, email: "", stats: null, history: [], medals: [], specialAwards: [], currentAwardsRevealed: true };
       const name = user.full_name || (user.email || "").split("@")[0];
       participants.push({
         id: `pending-${user.id}`,
@@ -799,10 +804,15 @@ export const getProfile = createServerFn({ method: "POST" })
     const [medalGrants, awardGrants, allEditionsForNames] = await Promise.all([
       db.entities.MedalGrant.filter({ user_id: targetUserId }, { limit: 500 }).then(asArray).catch(() => []),
       db.entities.AwardGrant.filter({ user_id: targetUserId }, { limit: 500 }).then(asArray).catch(() => []),
-      db.entities.Edition.filter({}, { sort: "-year", limit: 50 }).then(asArray).catch(() => []),
+      db.entities.Edition.filter({}, { sort: "-year", limit: 200 }).then(asArray).catch(() => []),
     ]);
-    const activeMedals = medalGrants.filter((g) => !g.revoked);
-    const activeAwards = awardGrants.filter((g) => !g.revoked);
+    // Public profiles only show medals/awards from editions the admin already closed.
+    const finishedEditionIds = new Set(
+      allEditionsForNames.filter((e) => areEditionAwardsRevealed(e)).map((e) => e.id),
+    );
+    const activeMedals = medalGrants.filter((g) => !g.revoked && finishedEditionIds.has(g.edition_id));
+    const activeAwards = awardGrants.filter((g) => !g.revoked && finishedEditionIds.has(g.edition_id));
+    const currentAwardsRevealed = !currentEditionRow || areEditionAwardsRevealed(currentEditionRow);
     const editionName = (id) => allEditionsForNames.find((e) => e.id === id)?.name || "Edição";
 
     const medals = MEDAL_DEFINITIONS.map((def) => {
@@ -853,6 +863,7 @@ export const getProfile = createServerFn({ method: "POST" })
       viewerSubmitted,
       medals,
       specialAwards,
+      currentAwardsRevealed,
     };
   });
 

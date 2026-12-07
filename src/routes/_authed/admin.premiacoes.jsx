@@ -1,10 +1,12 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { toast } from "sonner";
-import { RefreshCw, Sparkles, ToggleLeft, ToggleRight } from "lucide-react";
+import { Eye, Lock, PartyPopper, RefreshCw, Sparkles, ToggleLeft, ToggleRight } from "lucide-react";
 import { adminGetAwardsDashboard, adminRecalcAwards, adminToggleAward } from "@/lib/awards-fns";
+import { adminSetEditionStatus } from "@/lib/admin-fns";
+import { STATUS_LABELS } from "@/lib/scoring";
 import PageLoading from "@/components/shared/PageLoading";
 import AwardCard from "@/components/awards/AwardCard";
 import MedalBadge from "@/components/awards/MedalBadge";
@@ -19,6 +21,7 @@ function AdminAwardsPage() {
   const fetchDashboard = useServerFn(adminGetAwardsDashboard);
   const toggleAward = useServerFn(adminToggleAward);
   const recalc = useServerFn(adminRecalcAwards);
+  const setStatus = useServerFn(adminSetEditionStatus);
   const [editionId, setEditionId] = useState(undefined);
 
   const { data, isLoading } = useQuery({
@@ -49,6 +52,29 @@ function AdminAwardsPage() {
     onError: (error) => toast.error(error?.message || "Não foi possível recalcular."),
   });
 
+  const finishMutation = useMutation({
+    mutationFn: () => setStatus({ data: { editionId: data.edition.id, status: "finished" } }),
+    onSuccess: () => {
+      toast.success("Edição encerrada — as premiações foram reveladas!");
+      queryClient.invalidateQueries({ queryKey: ["admin-awards"] });
+      queryClient.invalidateQueries({ queryKey: ["result"] });
+      queryClient.invalidateQueries({ queryKey: ["hall"] });
+      queryClient.invalidateQueries({ queryKey: ["profile"] });
+      queryClient.invalidateQueries({ queryKey: ["members"] });
+      queryClient.invalidateQueries({ queryKey: ["home"] });
+      queryClient.invalidateQueries({ queryKey: ["ranking"] });
+      queryClient.invalidateQueries({ queryKey: ["admin"] });
+    },
+    onError: (error) => toast.error(error?.message || "Não foi possível encerrar a edição."),
+  });
+
+  function handleFinish() {
+    const confirmed = window.confirm(
+      "Encerrar esta edição e revelar todas as premiações?\n\nOs participantes vão poder ver os premiados, e a cerimônia será liberada no resultado final.",
+    );
+    if (confirmed) finishMutation.mutate();
+  }
+
   if (isLoading) return <PageLoading label="Carregando premiações..." />;
   if (!data?.edition) return <div className="py-10 text-sm text-white/45">Nenhuma edição encontrada.</div>;
 
@@ -59,6 +85,19 @@ function AdminAwardsPage() {
           <p className="text-[10px] font-bold uppercase tracking-[0.24em] text-[#E6C97E]/80">Premiações automáticas</p>
           <h1 className="mt-1 font-display text-2xl text-white">Premiações e medalhas</h1>
           <p className="mt-1 text-sm text-white/45">Cálculo automático por edição. Correções de resultado recalculam e revogam o que não for mais válido.</p>
+          <p className="mt-2 flex flex-wrap items-center gap-2 text-[10px] uppercase tracking-[0.16em] text-white/35">
+            Situação da edição
+            <span
+              className={cn(
+                "rounded-full border px-2 py-0.5 font-bold",
+                data.awardsRevealed
+                  ? "border-[#10B981]/30 bg-[#10B981]/10 text-[#6EE7B7]"
+                  : "border-[#E6C97E]/30 bg-[#E6C97E]/10 text-[#E6C97E]",
+              )}
+            >
+              {STATUS_LABELS[data.edition?.status] || "Em preparação"}
+            </span>
+          </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <select
@@ -81,6 +120,60 @@ function AdminAwardsPage() {
           </button>
         </div>
       </div>
+
+      {data.awardsRevealed ? (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#10B981]/25 bg-[#10B981]/[0.06] p-4">
+          <div className="flex items-start gap-3">
+            <PartyPopper className="mt-0.5 h-4 w-4 shrink-0 text-[#6EE7B7]" />
+            <div>
+              <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-[#6EE7B7]">Premiações reveladas</p>
+              <p className="mt-1 text-sm text-white/55">
+                Esta edição está encerrada. Os participantes já podem ver os premiados no resultado final e no Hall da Fama.
+              </p>
+              {data.stats && data.stats.decidedCategories < data.stats.totalCategories && (
+                <p className="mt-1 text-xs font-medium text-[#FCD34D]">
+                  Atenção: {data.stats.totalCategories - data.stats.decidedCategories} categoria(s) ainda sem resultado.
+                </p>
+              )}
+            </div>
+          </div>
+          <Link
+            to="/resultado"
+            search={{ edicao: data.edition.id }}
+            className="inline-flex min-h-[40px] items-center gap-2 rounded-full border border-[#10B981]/35 bg-[#10B981]/10 px-4 text-[10px] font-bold uppercase tracking-[0.14em] text-[#6EE7B7] transition hover:bg-[#10B981]/15"
+          >
+            <Eye className="h-3.5 w-3.5" /> Ver cerimônia
+          </Link>
+        </div>
+      ) : (
+        <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-[#E6C97E]/25 bg-[#E6C97E]/[0.05] p-4">
+          <div className="flex items-start gap-3">
+            <Lock className="mt-0.5 h-4 w-4 shrink-0 text-[#E6C97E]/85" />
+            <div>
+              <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-[#E6C97E]/90">Prévia interna</p>
+              <p className="mt-1 max-w-2xl text-sm leading-relaxed text-white/55">
+                Os participantes só veem os premiados depois que a edição for encerrada. O que está nesta tela é só para
+                conferência do administrador.
+              </p>
+              {data.stats && data.stats.decidedCategories < data.stats.totalCategories && (
+                <p className="mt-1 text-xs font-medium text-[#FCD34D]">
+                  {data.stats.totalCategories - data.stats.decidedCategories} categoria(s) ainda sem resultado — Encerrar agora
+                  deixa o ranking incompleto.
+                </p>
+              )}
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={handleFinish}
+            disabled={finishMutation.isPending}
+            className="inline-flex min-h-[42px] items-center gap-2 rounded-full bg-[#E6C97E] px-5 text-[10px] font-bold uppercase tracking-[0.14em] text-[#0A0B0F] transition hover:bg-[#F3DEA8] disabled:opacity-50"
+          >
+            <Lock className="h-3.5 w-3.5" />
+            {finishMutation.isPending ? "Encerrando..." : "Encerrar edição e revelar"}
+          </button>
+        </div>
+      )}
 
       <div className="grid gap-3 sm:grid-cols-4">
         {[

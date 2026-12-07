@@ -10,6 +10,7 @@ import RankingTable from "@/components/ranking/RankingTable";
 import Avatar from "@/components/shared/Avatar";
 import OfficialResults from "@/components/result/OfficialResults";
 import AwardsCeremony from "@/components/awards/AwardsCeremony";
+import AwardsLocked from "@/components/awards/AwardsLocked";
 import { useAuth } from "@/lib/AuthContext";
 
 export const Route = createFileRoute("/_authed/resultado")({
@@ -110,7 +111,18 @@ function ResultPage() {
           </section>
 
           <section className="mt-8">
-            <AwardsCeremony awards={data.awards || []} editionName={data.edition?.name || ""} />
+            {data.awardsRevealed ? (
+              <AwardsCeremony
+                awards={data.awards || []}
+                medals={data.medals || []}
+                editionName={data.edition?.name || ""}
+                editionId={data.edition?.id || ""}
+                meUserId={user?.id}
+                autoOpen
+              />
+            ) : (
+              <AwardsLocked awards={data.awards || []} medals={data.medals || []} editionName={data.edition?.name || ""} />
+            )}
           </section>
 
           <section className="mt-8 pb-10">

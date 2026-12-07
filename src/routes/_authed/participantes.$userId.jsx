@@ -1,7 +1,7 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
-import { Settings, UserRound, ArrowLeft } from "lucide-react";
+import { Settings, UserRound, ArrowLeft, Lock } from "lucide-react";
 import { getProfile } from "@/lib/server-fns";
 import PageLoading from "@/components/shared/PageLoading";
 import EmptyState from "@/components/shared/EmptyState";
@@ -87,6 +87,15 @@ function MemberProfilePage() {
       <section className="mt-6">
         <CurrentStanding standing={data.current || current} submitted={!!data.participant.submitted} />
       </section>
+
+      {data.currentAwardsRevealed === false && (
+        <section className="mt-6 flex items-start gap-3 rounded-2xl border border-[#E6C97E]/20 bg-[#E6C97E]/[0.05] p-4">
+          <Lock className="mt-0.5 h-4 w-4 shrink-0 text-[#E6C97E]/80" />
+          <p className="text-sm leading-relaxed text-white/50">
+            As premiações desta edição estão lacradas e serão reveladas no encerramento.
+          </p>
+        </section>
+      )}
 
       {(data.medals || []).length > 0 && (
         <section className="mt-8">

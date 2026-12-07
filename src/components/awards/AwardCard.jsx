@@ -1,5 +1,6 @@
 import { AWARD_ICONS, TONE } from "@/components/awards/award-icons";
 import Avatar from "@/components/shared/Avatar";
+import { Lock } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 export default function AwardCard({ award, compact = false }) {
@@ -7,6 +8,7 @@ export default function AwardCard({ award, compact = false }) {
   const tone = TONE[award.tone] || TONE.gold;
   const winners = award.winners || [];
   const hasWinner = winners.length > 0;
+  const locked = !!award.hidden && !hasWinner;
 
   return (
     <article className={cn("rounded-2xl border bg-[#0D0F13]/80 p-4", tone.ring, tone.glow, !award.enabled && "opacity-50")}>
@@ -26,7 +28,14 @@ export default function AwardCard({ award, compact = false }) {
       </div>
 
       <div className="mt-3 border-t border-white/[0.06] pt-3">
-        {hasWinner ? (
+        {locked ? (
+          <div className="flex items-center gap-2 rounded-xl border border-dashed border-[#E6C97E]/20 bg-[#E6C97E]/[0.04] px-3 py-2.5 text-[#E6C97E]/70">
+            <Lock className="h-3.5 w-3.5 shrink-0" />
+            <p className="text-[11px] font-medium leading-relaxed">
+              Envelope lacrado — o premiado é revelado quando a edição for encerrada.
+            </p>
+          </div>
+        ) : hasWinner ? (
           <div className="flex flex-wrap gap-2">
             {winners.map((w) => (
               <div key={`${award.key}-${w.user_id}`} className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/[0.03] px-2.5 py-1.5">

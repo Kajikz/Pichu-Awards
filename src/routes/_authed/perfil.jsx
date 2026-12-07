@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { useQuery, useQueryClient, useMutation } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { toast } from "sonner";
-import { Upload, Users } from "lucide-react";
+import { Upload, Users, Lock } from "lucide-react";
 import { getProfile, saveProfile } from "@/lib/server-fns";
 import { uploadImage } from "@/lib/uploads";
 import PageHeader from "@/components/shared/PageHeader";
@@ -139,6 +139,15 @@ function ProfilePage() {
 
         <section className="space-y-4">
           <ProfileStats stats={data?.stats} />
+
+          {data?.currentAwardsRevealed === false && (
+            <div className="flex items-start gap-3 rounded-2xl border border-[#E6C97E]/20 bg-[#E6C97E]/[0.05] p-4">
+              <Lock className="mt-0.5 h-4 w-4 shrink-0 text-[#E6C97E]/80" />
+              <p className="text-sm leading-relaxed text-white/50">
+                As premiações desta edição estão lacradas e serão reveladas no encerramento.
+              </p>
+            </div>
+          )}
 
           {(data?.medals || []).length > 0 && (
             <div className="rounded-2xl border border-white/10 bg-[#0D0F13]/80 p-5">

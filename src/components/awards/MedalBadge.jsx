@@ -30,7 +30,11 @@ export default function MedalBadge({ medal, showEdition = false, size = "md" }) 
           <p className="mt-1 text-[10px] leading-relaxed text-white/40">{medal.description}</p>
           {showEdition && medal.latestEdition && <p className="mt-1 text-[9px] text-white/30">Última: {medal.latestEdition}</p>}
           {showEdition && medal.editionName && !medal.latestEdition && <p className="mt-1 text-[9px] text-white/30">{medal.editionName}</p>}
-          {!unlocked && <p className="mt-1 text-[9px] text-white/25">Bloqueada</p>}
+          {!unlocked && (
+            <p className="mt-1 text-[9px] text-white/25">
+              {medal.hidden ? "Lacrada — revelada no encerramento" : "Bloqueada"}
+            </p>
+          )}
         </div>
       </div>
     </div>

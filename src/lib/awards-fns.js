@@ -5,7 +5,7 @@ import { getDb } from "@/lib/db.server";
 import { assertAdmin } from "@/lib/admin-fns";
 import { currentEdition } from "@/lib/server-fns";
 import { computeAndSyncEditionAwards, getEditionAwardsState } from "@/lib/awards-server";
-import { SPECIAL_AWARDS, MEDAL_DEFINITIONS } from "@/lib/awards";
+import { SPECIAL_AWARDS, MEDAL_DEFINITIONS, areEditionAwardsRevealed, lockAwardsState } from "@/lib/awards";
 
 const asArray = (value) => (Array.isArray(value) ? value : value?.items || []);
 
@@ -21,21 +21,26 @@ export const getHallOfFame = createServerFn({ method: "POST" })
     const db = getDb();
     const edition = await getEditionOrCurrent(db, data?.editionId);
     if (!edition) {
-      return { edition: null, editions: [], awards: [], medals: [], participantMedals: [], stats: null, meta: null };
+      return { edition: null, editions: [], awards: [], medals: [], participantMedals: [], stats: null, meta: null, awardsRevealed: false };
     }
 
-    // Ensure awards are in sync for finished/live/current viewing (idempotent)
+    // Ensure awards are in sync for finished/live/current viewing (idempotent).
+    // The persisted grants stay ready for the admin, but public reads are locked
+    // until the edition status is manually set to "finished".
     await computeAndSyncEditionAwards(db, edition.id, { reason: "auto-view" }).catch(() => null);
+    const awardsRevealed = areEditionAwardsRevealed(edition);
     const state = await getEditionAwardsState(db, edition.id);
+    const publicState = awardsRevealed ? state : lockAwardsState(state);
     const [participants, editions, allMedalGrants, allAwardGrants] = await Promise.all([
       db.entities.Participant.list().then(asArray),
-      db.entities.Edition.filter({}, { sort: "-year", limit: 30 }).then(asArray),
+      db.entities.Edition.filter({}, { sort: "-year", limit: 200 }).then(asArray),
       db.entities.MedalGrant.filter({}, { limit: 5000 }).then(asArray).catch(() => []),
       db.entities.AwardGrant.filter({}, { limit: 5000 }).then(asArray).catch(() => []),
     ]);
 
-    const activeMedals = allMedalGrants.filter((g) => !g.revoked);
-    const activeAwards = allAwardGrants.filter((g) => !g.revoked);
+    const finishedEditionIds = new Set(editions.filter((e) => areEditionAwardsRevealed(e)).map((e) => e.id));
+    const activeMedals = allMedalGrants.filter((g) => !g.revoked && finishedEditionIds.has(g.edition_id));
+    const activeAwards = allAwardGrants.filter((g) => !g.revoked && finishedEditionIds.has(g.edition_id));
 
     const participantMedals = participants
       .map((p) => {
@@ -68,13 +73,14 @@ export const getHallOfFame = createServerFn({ method: "POST" })
     const streakStats = state?.stats || null;
 
     return {
-      edition: state?.edition || { id: edition.id, name: edition.name, year: edition.year, status: edition.status },
+      edition: publicState?.edition || { id: edition.id, name: edition.name, year: edition.year, status: edition.status },
       editions: editions.map((e) => ({ id: e.id, name: e.name, year: e.year, status: e.status, is_current: !!e.is_current })),
-      awards: state?.awards || [],
-      medals: state?.medals || [],
+      awards: publicState?.awards || [],
+      medals: publicState?.medals || [],
       participantMedals,
-      stats: streakStats,
-      meta: state?.meta || null,
+      stats: awardsRevealed ? streakStats : null,
+      meta: awardsRevealed ? state?.meta || null : null,
+      awardsRevealed,
     };
   });
 
@@ -84,15 +90,18 @@ export const getEditionAwards = createServerFn({ method: "POST" })
   .handler(async ({ data }) => {
     const db = getDb();
     const edition = await getEditionOrCurrent(db, data?.editionId);
-    if (!edition) return { edition: null, awards: [], medals: [] };
+    if (!edition) return { edition: null, awards: [], medals: [], awardsRevealed: false };
     await computeAndSyncEditionAwards(db, edition.id, { reason: "auto-view" }).catch(() => null);
+    const awardsRevealed = areEditionAwardsRevealed(edition);
     const state = await getEditionAwardsState(db, edition.id);
+    const publicState = awardsRevealed ? state : lockAwardsState(state);
     return {
-      edition: state?.edition || null,
-      awards: state?.awards || [],
-      medals: state?.medals || [],
-      stats: state?.stats || null,
-      meta: state?.meta || null,
+      edition: publicState?.edition || null,
+      awards: publicState?.awards || [],
+      medals: publicState?.medals || [],
+      stats: awardsRevealed ? state?.stats || null : null,
+      meta: awardsRevealed ? state?.meta || null : null,
+      awardsRevealed,
     };
   });
 
@@ -108,6 +117,7 @@ export const adminGetAwardsDashboard = createServerFn({ method: "POST" })
 
     await computeAndSyncEditionAwards(db, edition.id, { reason: "auto-admin-view" }).catch(() => null);
     const state = await getEditionAwardsState(db, edition.id);
+    const awardsRevealed = areEditionAwardsRevealed(edition);
 
     // include eligible preview (from evaluation)
     const evalAwards = state?.evaluation?.awards || [];
@@ -131,6 +141,7 @@ export const adminGetAwardsDashboard = createServerFn({ method: "POST" })
       logs: state?.logs || [],
       settings: state?.settings || {},
       definitions: { awards: SPECIAL_AWARDS, medals: MEDAL_DEFINITIONS },
+      awardsRevealed,
     };
   });
 
@@ -204,10 +215,11 @@ export const getProfileMedals = createServerFn({ method: "POST" })
     const [grants, awards, editions] = await Promise.all([
       db.entities.MedalGrant.filter({ user_id: data.userId }, { limit: 500 }).then(asArray).catch(() => []),
       db.entities.AwardGrant.filter({ user_id: data.userId }, { limit: 500 }).then(asArray).catch(() => []),
-      db.entities.Edition.filter({}, { sort: "-year", limit: 50 }).then(asArray).catch(() => []),
+      db.entities.Edition.filter({}, { sort: "-year", limit: 100 }).then(asArray).catch(() => []),
     ]);
-    const activeMedals = grants.filter((g) => !g.revoked);
-    const activeAwards = awards.filter((g) => !g.revoked);
+    const finishedEditionIds = new Set(editions.filter((e) => areEditionAwardsRevealed(e)).map((e) => e.id));
+    const activeMedals = grants.filter((g) => !g.revoked && finishedEditionIds.has(g.edition_id));
+    const activeAwards = awards.filter((g) => !g.revoked && finishedEditionIds.has(g.edition_id));
     const editionName = (id) => editions.find((e) => e.id === id)?.name || "Edição";
 
     const medals = MEDAL_DEFINITIONS.map((def) => {
