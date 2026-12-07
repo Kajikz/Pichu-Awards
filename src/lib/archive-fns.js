@@ -9,6 +9,7 @@ const asArray = (value) => (Array.isArray(value) ? value : value?.items || []);
 const standingInput = z.object({
   name: z.string().min(1).max(60),
   points: z.number().min(0).max(1000),
+  userId: z.string().optional().nullable(),
 });
 
 const archiveInput = z.object({
@@ -35,7 +36,7 @@ export const getArchive = createServerFn({ method: "POST" })
         const rows = standings
           .filter((s) => s.session_id === session.id)
           .sort((a, b) => (b.points || 0) - (a.points || 0) || a.name.localeCompare(b.name, "pt-BR"))
-          .map((s) => ({ id: s.id, name: s.name, points: s.points || 0 }));
+          .map((s) => ({ id: s.id, name: s.name, points: s.points || 0, userId: s.user_id || null }));
         return {
           id: session.id,
           name: session.name,
@@ -69,11 +70,15 @@ export const adminSaveArchive = createServerFn({ method: "POST" })
 
     await db.entities.ArchiveStanding.deleteMany({ session_id: session.id });
 
+    const users = asArray(await db.entities.User.list());
+    const validUserIds = new Set(users.map((u) => u.id));
+
     const rows = data.standings.filter((s) => s.name.trim());
     if (rows.length) {
       await db.entities.ArchiveStanding.bulkCreate(
         rows.map((s, index) => ({
           session_id: session.id,
+          user_id: s.userId && validUserIds.has(s.userId) ? s.userId : null,
           name: s.name.trim(),
           points: s.points,
           order_index: index,

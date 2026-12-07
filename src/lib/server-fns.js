@@ -715,9 +715,63 @@ export const getProfile = createServerFn({ method: "POST" })
       }
     }
 
+    // Include archived (pre-site) standings linked to this user.
+    const [archiveSessions, archiveStandings] = await Promise.all([
+      db.entities.ArchiveSession.list().then(asArray).catch(() => []),
+      db.entities.ArchiveStanding.list().then(asArray).catch(() => []),
+    ]);
+    const standingsBySession = new Map();
+    for (const row of archiveStandings) {
+      if (!standingsBySession.has(row.session_id)) standingsBySession.set(row.session_id, []);
+      standingsBySession.get(row.session_id).push(row);
+    }
+    const archiveHistory = [];
+    for (const session of archiveSessions) {
+      const rows = (standingsBySession.get(session.id) || []).sort(
+        (a, b) => (b.points || 0) - (a.points || 0) || (a.order_index || 0) - (b.order_index || 0) || String(a.name || "").localeCompare(String(b.name || ""), "pt-BR"),
+      );
+      const index = rows.findIndex((row) => row.user_id === targetUserId);
+      if (index === -1) continue;
+      const row = rows[index];
+      const position = index + 1;
+      const isChampion = position === 1;
+      const points = Number(row.points) || 0;
+      stats.editionsPlayed += 1;
+      stats.totalPoints += points;
+      if (isChampion) stats.titles += 1;
+      if (stats.bestPosition === null || position < stats.bestPosition) {
+        stats.bestPosition = position;
+        stats.bestEdition = session.name;
+      }
+      archiveHistory.push({
+        editionId: `archive-${session.id}`,
+        editionName: session.name,
+        year: session.year,
+        isCurrent: false,
+        isArchive: true,
+        phase: "finished",
+        revealed: true,
+        visibility: "archive",
+        targetSubmitted: true,
+        viewerSubmitted,
+        selected: 0,
+        total: 0,
+        points,
+        position,
+        tied: rows.filter((r) => (Number(r.points) || 0) === points).length > 1,
+        hits: 0,
+        misses: 0,
+        accuracy: 0,
+        picks: [],
+        note: session.note || "",
+      });
+    }
+    archiveHistory.sort((a, b) => (b.year || 0) - (a.year || 0) || String(a.editionName).localeCompare(String(b.editionName), "pt-BR"));
+
     const decided = stats.hits + stats.misses;
     stats.accuracy = decided ? Math.round((stats.hits / decided) * 100) : 0;
     const current = history.find((entry) => entry.isCurrent) || null;
+    const fullHistory = [...history, ...archiveHistory];
 
     return {
       participant: {
@@ -733,7 +787,7 @@ export const getProfile = createServerFn({ method: "POST" })
       isAdmin,
       email: isMe ? context.user.email : "",
       stats,
-      history,
+      history: fullHistory,
       current,
       viewerSubmitted,
     };
@@ -779,14 +833,42 @@ export const getMembers = createServerFn({ method: "POST" })
       for (const row of rows) {
         const picks = Object.keys(row.picks).length;
         if (!picks) continue;
-        const entry = agg.get(row.user_id) || { editions: 0, points: 0, hits: 0, best: null, current: null };
+        const entry = agg.get(row.user_id) || { editions: 0, points: 0, hits: 0, titles: 0, best: null, current: null };
         entry.editions += 1;
         entry.points += row.points;
         entry.hits += row.hits;
+        if (row.position === 1 && row.hits + row.misses > 0) entry.titles += 1;
         if (row.hits + row.misses > 0) entry.best = entry.best === null ? row.position : Math.min(entry.best, row.position);
         if (isCurrent) entry.current = { points: row.points, position: row.position, selected: picks, phase };
         agg.set(row.user_id, entry);
       }
+    }
+
+    // Merge archived (pre-site) standings linked to real users.
+    const [archiveSessions, archiveStandings] = await Promise.all([
+      db.entities.ArchiveSession.list().then(asArray).catch(() => []),
+      db.entities.ArchiveStanding.list().then(asArray).catch(() => []),
+    ]);
+    const standingsBySession = new Map();
+    for (const row of archiveStandings) {
+      if (!standingsBySession.has(row.session_id)) standingsBySession.set(row.session_id, []);
+      standingsBySession.get(row.session_id).push(row);
+    }
+    for (const session of archiveSessions) {
+      const rows = (standingsBySession.get(session.id) || []).sort(
+        (a, b) => (b.points || 0) - (a.points || 0) || (a.order_index || 0) - (b.order_index || 0) || String(a.name || "").localeCompare(String(b.name || ""), "pt-BR"),
+      );
+      rows.forEach((row, index) => {
+        if (!row.user_id) return;
+        const position = index + 1;
+        const isChampion = position === 1 && rows.length > 0;
+        const entry = agg.get(row.user_id) || { editions: 0, points: 0, hits: 0, titles: 0, best: null, current: null };
+        entry.editions += 1;
+        entry.points += Number(row.points) || 0;
+        if (isChampion) entry.titles = (entry.titles || 0) + 1;
+        entry.best = entry.best === null ? position : Math.min(entry.best, position);
+        agg.set(row.user_id, entry);
+      });
     }
 
     const currentSubmissions = current ? await listSubmissions(db, current.id) : [];
@@ -811,6 +893,7 @@ export const getMembers = createServerFn({ method: "POST" })
           editions: entry.editions || 0,
           totalPoints: entry.points || 0,
           hits: entry.hits || 0,
+          titles: entry.titles || 0,
           best: entry.best ?? null,
           current: entry.current || null,
         };

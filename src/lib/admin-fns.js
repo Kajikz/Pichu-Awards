@@ -587,12 +587,16 @@ export const adminDeleteUser = createServerFn({ method: "POST" })
     if (db?.entities?.BallotSubmission) {
       await db.entities.BallotSubmission.deleteMany({ user_id: data.userId }).catch(() => {});
     }
+    // Keep archive history, but detach the deleted account.
+    if (db?.entities?.ArchiveStanding) {
+      const linked = await db.entities.ArchiveStanding.filter({ user_id: data.userId }, { limit: 2000 }).then(asArray).catch(() => []);
+      if (linked.length) {
+        await db.entities.ArchiveStanding.bulkUpdate(linked.map((row) => ({ id: row.id, user_id: null }))).catch(() => {});
+      }
+    }
     await db.entities.Participant.deleteMany({ user_id: data.userId }).catch(() => {});
     if (db?.entities?.Session) {
       await db.entities.Session.deleteMany({ user_id: data.userId }).catch(() => {});
-    }
-    if (db?.entities?.ArchiveSession) {
-      // archive sessions are not user-owned; nothing to do
     }
 
     await db.entities.User.delete(data.userId);

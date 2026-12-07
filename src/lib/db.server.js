@@ -73,7 +73,7 @@ const ENTITIES = {
   ArchiveStanding: {
     table: "archive_standings",
     booleans: [],
-    columns: ["id", "session_id", "name", "points", "order_index", "created_date", "updated_date"],
+    columns: ["id", "session_id", "user_id", "name", "points", "order_index", "created_date", "updated_date"],
   },
 };
 
@@ -214,6 +214,7 @@ CREATE INDEX IF NOT EXISTS archive_sessions_year_idx ON archive_sessions(year DE
 CREATE TABLE IF NOT EXISTS archive_standings (
   id TEXT PRIMARY KEY,
   session_id TEXT NOT NULL REFERENCES archive_sessions(id) ON DELETE CASCADE,
+  user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
   name TEXT NOT NULL,
   points REAL NOT NULL DEFAULT 0,
   order_index INTEGER NOT NULL DEFAULT 0,
@@ -480,6 +481,21 @@ function migrateBallotSubmissions(sqlite) {
     .run(now(), now(), now());
 }
 
+function migrateArchiveStandingUser(sqlite) {
+  const hasTable = sqlite
+    .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'archive_standings'")
+    .get();
+  if (!hasTable) return;
+  const hasColumn = sqlite
+    .prepare("PRAGMA table_info(archive_standings)")
+    .all()
+    .some((col) => col.name === "user_id");
+  if (!hasColumn) {
+    sqlite.exec("ALTER TABLE archive_standings ADD COLUMN user_id TEXT REFERENCES users(id) ON DELETE SET NULL;");
+  }
+  sqlite.exec("CREATE INDEX IF NOT EXISTS archive_standings_user_idx ON archive_standings(user_id);");
+}
+
 function initialize(sqlite) {
   sqlite.exec("PRAGMA journal_mode = WAL;");
   sqlite.exec("PRAGMA foreign_keys = ON;");
@@ -487,6 +503,7 @@ function initialize(sqlite) {
   sqlite.exec(SCHEMA);
   migrateEditionStatus(sqlite);
   migrateBallotSubmissions(sqlite);
+  migrateArchiveStandingUser(sqlite);
 }
 
 export function createDb(path = process.env.DB_PATH || DEFAULT_DB_PATH) {

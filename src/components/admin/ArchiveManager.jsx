@@ -1,9 +1,10 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { toast } from "sonner";
-import { Archive, Crown, Pencil, Plus, Save, Trash2, X } from "lucide-react";
+import { Archive, Crown, Link2, Pencil, Plus, Save, Trash2, X } from "lucide-react";
 import { adminDeleteArchive, adminSaveArchive, getArchive } from "@/lib/archive-fns";
+import { adminGetUsers } from "@/lib/admin-fns";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -20,20 +21,32 @@ const field =
   "mt-1.5 min-h-[44px] w-full rounded-lg border border-white/12 bg-white/[0.04] px-3 text-sm text-white outline-none focus:border-[#E6C97E]/60";
 const label = "block text-[10px] font-semibold uppercase tracking-[0.2em] text-white/40";
 
+function emptyRow() {
+  return { name: "", points: "", userId: "" };
+}
+
 export default function ArchiveManager() {
   const queryClient = useQueryClient();
   const fetchArchive = useServerFn(getArchive);
+  const fetchUsers = useServerFn(adminGetUsers);
   const save = useServerFn(adminSaveArchive);
   const remove = useServerFn(adminDeleteArchive);
 
   const { data } = useQuery({ queryKey: ["archive"], queryFn: () => fetchArchive({ data: {} }) });
+  const { data: usersData } = useQuery({ queryKey: ["admin-users"], queryFn: () => fetchUsers({ data: {} }) });
   const sessions = data?.sessions || [];
+  const users = usersData?.rows || [];
+  const userById = useMemo(() => new Map(users.map((u) => [u.id, u])), [users]);
 
   const [form, setForm] = useState(EMPTY);
-  const [rows, setRows] = useState([{ name: "", points: "" }]);
+  const [rows, setRows] = useState([emptyRow()]);
   const [pendingDelete, setPendingDelete] = useState(null);
 
-  const refresh = () => queryClient.invalidateQueries({ queryKey: ["archive"] });
+  const refresh = () => {
+    queryClient.invalidateQueries({ queryKey: ["archive"] });
+    queryClient.invalidateQueries({ queryKey: ["members"] });
+    queryClient.invalidateQueries({ queryKey: ["profile"] });
+  };
 
   const mutation = useMutation({
     mutationFn: () =>
@@ -46,13 +59,17 @@ export default function ArchiveManager() {
           note: form.note,
           standings: rows
             .filter((row) => row.name.trim())
-            .map((row) => ({ name: row.name.trim(), points: Number(row.points) || 0 })),
+            .map((row) => ({
+              name: row.name.trim(),
+              points: Number(row.points) || 0,
+              userId: row.userId || null,
+            })),
         },
       }),
     onSuccess: () => {
       toast.success("Sessão guardada no acervo");
       setForm(EMPTY);
-      setRows([{ name: "", points: "" }]);
+      setRows([emptyRow()]);
       refresh();
     },
     onError: (error) => toast.error(error?.message || "Não foi possível salvar a sessão"),
@@ -64,7 +81,7 @@ export default function ArchiveManager() {
       toast.success("Sessão removida do acervo");
       setPendingDelete(null);
       setForm(EMPTY);
-      setRows([{ name: "", points: "" }]);
+      setRows([emptyRow()]);
       refresh();
     },
     onError: (error) => toast.error(error?.message || "Não foi possível remover a sessão"),
@@ -73,6 +90,20 @@ export default function ArchiveManager() {
   const set = (key) => (event) => setForm((old) => ({ ...old, [key]: event.target.value }));
   const setRow = (index, key) => (event) =>
     setRows((old) => old.map((row, i) => (i === index ? { ...row, [key]: event.target.value } : row)));
+
+  const setLinkedUser = (index) => (event) => {
+    const userId = event.target.value;
+    const user = userById.get(userId);
+    setRows((old) =>
+      old.map((row, i) => {
+        if (i !== index) return row;
+        const next = { ...row, userId };
+        // Auto-fill name when linking, but don't overwrite a custom name.
+        if (user && !row.name.trim()) next.name = user.name;
+        return next;
+      }),
+    );
+  };
 
   const startEdit = (session) => {
     setForm({
@@ -84,8 +115,12 @@ export default function ArchiveManager() {
     });
     setRows(
       session.standings.length
-        ? session.standings.map((row) => ({ name: row.name, points: String(row.points) }))
-        : [{ name: "", points: "" }],
+        ? session.standings.map((row) => ({
+            name: row.name,
+            points: String(row.points),
+            userId: row.userId || "",
+          }))
+        : [emptyRow()],
     );
   };
 
@@ -101,7 +136,7 @@ export default function ArchiveManager() {
               type="button"
               onClick={() => {
                 setForm(EMPTY);
-                setRows([{ name: "", points: "" }]);
+                setRows([emptyRow()]);
               }}
               className="inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-[0.14em] text-white/40 hover:text-white"
             >
@@ -134,7 +169,7 @@ export default function ArchiveManager() {
             <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-white/40">Pontuação final</p>
             <button
               type="button"
-              onClick={() => setRows((old) => [...old, { name: "", points: "" }])}
+              onClick={() => setRows((old) => [...old, emptyRow()])}
               className="inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-[0.14em] text-[#E6C97E] hover:text-[#F3DEA8]"
             >
               <Plus className="h-3 w-3" /> adicionar amigo
@@ -142,36 +177,60 @@ export default function ArchiveManager() {
           </div>
 
           <div className="space-y-2">
-            {rows.map((row, index) => (
-              <div key={index} className="flex items-center gap-2">
-                <span className="w-5 text-center font-display text-sm text-white/25">{index + 1}</span>
-                <input
-                  value={row.name}
-                  onChange={setRow(index, "name")}
-                  className="min-h-[44px] flex-1 rounded-lg border border-white/12 bg-white/[0.04] px-3 text-sm text-white outline-none focus:border-[#E6C97E]/60"
-                  placeholder="Nome do amigo"
-                />
-                <input
-                  type="number"
-                  value={row.points}
-                  onChange={setRow(index, "points")}
-                  className="min-h-[44px] w-20 rounded-lg border border-white/12 bg-white/[0.04] px-3 text-sm text-white outline-none focus:border-[#E6C97E]/60"
-                  placeholder="pts"
-                />
-                <button
-                  type="button"
-                  onClick={() => setRows((old) => old.filter((_, i) => i !== index))}
-                  disabled={rows.length === 1}
-                  className="flex h-9 w-9 items-center justify-center rounded-lg text-white/30 transition hover:text-[#EF4444] disabled:opacity-30"
-                  aria-label="Remover linha"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                </button>
-              </div>
-            ))}
+            {rows.map((row, index) => {
+              const linked = row.userId ? userById.get(row.userId) : null;
+              return (
+                <div key={index} className="grid grid-cols-[20px_1fr_88px_40px] items-center gap-2 sm:grid-cols-[20px_minmax(0,1fr)_minmax(0,1fr)_88px_40px]">
+                  <span className="w-5 text-center font-display text-sm text-white/25">{index + 1}</span>
+                  <input
+                    value={row.name}
+                    onChange={setRow(index, "name")}
+                    className="min-h-[44px] min-w-0 rounded-lg border border-white/12 bg-white/[0.04] px-3 text-sm text-white outline-none focus:border-[#E6C97E]/60"
+                    placeholder="Nome no acervo"
+                  />
+                  <div className="relative col-span-4 sm:col-span-1">
+                    <Link2 className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-white/25" />
+                    <select
+                      value={row.userId}
+                      onChange={setLinkedUser(index)}
+                      className="min-h-[44px] w-full appearance-none rounded-lg border border-white/12 bg-white/[0.04] pl-8 pr-3 text-xs text-white outline-none focus:border-[#E6C97E]/60"
+                      title="Vincular a um participante do site"
+                    >
+                      <option value="" className="bg-[#12141A]">Sem vínculo</option>
+                      {users.map((user) => (
+                        <option key={user.id} value={user.id} className="bg-[#12141A]">
+                          {user.name} ({user.email || "sem e-mail"})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <input
+                    type="number"
+                    value={row.points}
+                    onChange={setRow(index, "points")}
+                    className="min-h-[44px] w-full rounded-lg border border-white/12 bg-white/[0.04] px-3 text-sm text-white outline-none focus:border-[#E6C97E]/60"
+                    placeholder="pts"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setRows((old) => old.filter((_, i) => i !== index))}
+                    disabled={rows.length === 1}
+                    className="flex h-9 w-9 items-center justify-center rounded-lg text-white/30 transition hover:text-[#EF4444] disabled:opacity-30"
+                    aria-label="Remover linha"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                  {linked && (
+                    <p className="col-span-4 -mt-1 pl-7 text-[10px] text-[#7EE7C6]/70 sm:col-span-5">
+                      Vinculado a {linked.name} — os pontos/vitória entram no perfil dele.
+                    </p>
+                  )}
+                </div>
+              );
+            })}
           </div>
           <p className="mt-2 text-[10px] text-white/30">
-            Só nome e pontos — o campeão é quem tiver a maior pontuação.
+            Só nome e pontos — o campeão é quem tiver a maior pontuação. Use “Vincular participante” para somar os pontos/vitórias no perfil do membro.
           </p>
         </div>
 
@@ -201,6 +260,9 @@ export default function ArchiveManager() {
                       <Crown className="h-3 w-3 text-[#E6C97E]" />
                       {session.champion ? `${session.champion.name} · ${session.champion.points} pts` : "sem pontos"}
                     </p>
+                    {session.standings?.some((s) => s.userId) && (
+                      <p className="mt-1 text-[9px] uppercase tracking-[0.12em] text-[#7EE7C6]/60">com vínculo</p>
+                    )}
                   </div>
                   <div className="flex shrink-0 items-center">
                     <button
