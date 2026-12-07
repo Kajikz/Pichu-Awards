@@ -9,6 +9,7 @@ import ChampionStage from "@/components/result/ChampionStage";
 import RankingTable from "@/components/ranking/RankingTable";
 import Avatar from "@/components/shared/Avatar";
 import OfficialResults from "@/components/result/OfficialResults";
+import AwardsCeremony from "@/components/awards/AwardsCeremony";
 import { useAuth } from "@/lib/AuthContext";
 
 export const Route = createFileRoute("/_authed/resultado")({
@@ -106,6 +107,10 @@ function ResultPage() {
               Classificação final
             </h2>
             <RankingTable rows={data.rows} meUserId={user?.id} />
+          </section>
+
+          <section className="mt-8">
+            <AwardsCeremony awards={data.awards || []} editionName={data.edition?.name || ""} />
           </section>
 
           <section className="mt-8 pb-10">

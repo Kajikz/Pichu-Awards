@@ -9,6 +9,8 @@ import Avatar from "@/components/shared/Avatar";
 import ProfileStats from "@/components/profile/ProfileStats";
 import ProfileHistory from "@/components/profile/ProfileHistory";
 import CurrentStanding from "@/components/profile/CurrentStanding";
+import MedalBadge from "@/components/awards/MedalBadge";
+import AwardCard from "@/components/awards/AwardCard";
 
 export const Route = createFileRoute("/_authed/participantes/$userId")({
   component: MemberProfilePage,
@@ -85,6 +87,38 @@ function MemberProfilePage() {
       <section className="mt-6">
         <CurrentStanding standing={data.current || current} submitted={!!data.participant.submitted} />
       </section>
+
+      {(data.medals || []).length > 0 && (
+        <section className="mt-8">
+          <div className="mb-3">
+            <h2 className="text-[10px] font-semibold uppercase tracking-[0.26em] text-[#E6C97E]/80">Medalhas</h2>
+            <p className="mt-1 text-sm text-white/45">Conquistas permanentes desbloqueadas nas edições.</p>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+            {data.medals.map((medal) => (
+              <MedalBadge key={medal.key} medal={medal} showEdition />
+            ))}
+          </div>
+        </section>
+      )}
+
+      {(data.specialAwards || []).length > 0 && (
+        <section className="mt-8">
+          <div className="mb-3">
+            <h2 className="text-[10px] font-semibold uppercase tracking-[0.26em] text-[#E6C97E]/80">Premiações especiais</h2>
+            <p className="mt-1 text-sm text-white/45">Prêmios recebidos nas edições (não dão pontos).</p>
+          </div>
+          <div className="grid gap-3 md:grid-cols-2">
+            {data.specialAwards.map((award, index) => (
+              <AwardCard
+                key={`${award.key}-${award.editionId}-${index}`}
+                award={{ ...award, enabled: true, available: true, winners: [{ user_id: data.participant.id, name: data.participant.display_name, avatar_url: data.participant.avatar_url, note: `${award.editionName}${award.note ? ` · ${award.note}` : ""}` }] }}
+                compact
+              />
+            ))}
+          </div>
+        </section>
+      )}
 
       <section className="mt-8">
         <h2 className="mb-3 text-[10px] font-semibold uppercase tracking-[0.26em] text-[#E6C97E]/80">

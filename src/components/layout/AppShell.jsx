@@ -1,5 +1,5 @@
 import { Link, useRouterState } from "@tanstack/react-router";
-import { Home, ListChecks, Radio, Trophy, History, Users, ShieldCheck, User, LogOut } from "lucide-react";
+import { Home, ListChecks, Radio, Trophy, History, Users, ShieldCheck, User, LogOut, Sparkles } from "lucide-react";
 import { useAuth } from "@/lib/AuthContext";
 import { cn } from "@/lib/utils";
 
@@ -8,6 +8,7 @@ const NAV = [
   { to: "/palpites", label: "Palpites", icon: ListChecks },
   { to: "/ao-vivo", label: "Ao vivo", icon: Radio },
   { to: "/ranking", label: "Ranking", icon: Trophy },
+  { to: "/hall-da-fama", label: "Hall", icon: Sparkles },
   { to: "/participantes", label: "Membros", icon: Users },
   { to: "/historico", label: "Histórico", icon: History },
 ];
@@ -86,7 +87,7 @@ export default function AppShell({ children }) {
       <main className="pb-24 md:pb-10">{children}</main>
 
       <nav className="fixed inset-x-0 bottom-0 z-40 border-t border-white/[0.07] bg-[#08090B]/95 backdrop-blur-xl md:hidden">
-        <div className="grid grid-cols-6">
+        <div className="grid grid-cols-7">
           {NAV.map((item) => {
             const active = item.to === "/" ? pathname === "/" : pathname.startsWith(item.to);
             const Icon = item.icon;

@@ -1,4 +1,4 @@
-import { Check } from "lucide-react";
+import { Check, Heart } from "lucide-react";
 import GameCover from "@/components/shared/GameCover";
 import Avatar from "@/components/shared/Avatar";
 import { cn } from "@/lib/utils";
@@ -30,7 +30,7 @@ function VoterAvatars({ votes = [] }) {
   );
 }
 
-export default function CategoryBallot({ index, category, canEdit, onPick, revealed, picked }) {
+export default function CategoryBallot({ index, category, canEdit, onPick, onFavorite, revealed, picked, isFavorite }) {
   const selected = picked ?? category.myNomineeId ?? null;
   const winner = revealed ? category.winnerNomineeId : null;
 
@@ -57,6 +57,24 @@ export default function CategoryBallot({ index, category, canEdit, onPick, revea
             <span className="inline-flex items-center gap-1 rounded-full border border-[#00E5FF]/40 bg-[#00E5FF]/10 px-2.5 py-1 text-[10px] font-bold uppercase tracking-[0.14em] text-[#00E5FF]">
               <Check className="h-3 w-3" /> Seu voto
             </span>
+          )}
+          {selected && (
+            <button
+              type="button"
+              onClick={onFavorite}
+              disabled={!canEdit}
+              className={cn(
+                "inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[10px] font-bold uppercase tracking-[0.14em] transition",
+                isFavorite
+                  ? "border-[#F472B6]/50 bg-[#F472B6]/15 text-[#F9A8D4]"
+                  : "border-white/12 bg-white/[0.03] text-white/40 hover:text-white/70",
+                !canEdit && "cursor-default opacity-70",
+              )}
+              title="Marcar este palpite como seu favorito do coração (usado na premiação Coração Partido)"
+            >
+              <Heart className={cn("h-3 w-3", isFavorite && "fill-current")} />
+              {isFavorite ? "Favorito" : "Marcar favorito"}
+            </button>
           )}
         </div>
       </header>

@@ -3,6 +3,8 @@ import { z } from "zod";
 import { requireUser } from "@/lib/auth-middleware";
 import { getDb } from "@/lib/db.server";
 import { computeLeaderboard, isRevealed, resolvePhase } from "@/lib/scoring";
+import { computeAndSyncEditionAwards, getEditionAwardsState } from "@/lib/awards-server";
+import { SPECIAL_AWARDS, MEDAL_DEFINITIONS } from "@/lib/awards";
 
 const asArray = (value) => (Array.isArray(value) ? value : value?.items || []);
 
@@ -185,6 +187,8 @@ export const getBallot = createServerFn({ method: "POST" })
     const participantsByUserId = new Map(participants.map((p) => [p.user_id, p]));
     const submittedUserIds = new Set(submissions.map((s) => s.user_id));
 
+    const myFavoriteByCategory = new Map(mine.map((p) => [p.category_id, !!p.is_favorite]));
+
     return {
       edition: editionSummary(edition),
       phase,
@@ -203,6 +207,7 @@ export const getBallot = createServerFn({ method: "POST" })
         is_goty: !!c.is_goty,
         winnerNomineeId: revealed ? c.winner_nominee_id || null : null,
         myNomineeId: mineByCategory.get(c.id) || null,
+        myFavorite: !!myFavoriteByCategory.get(c.id),
         nominees: nominees
           .filter((n) => n.category_id === c.id)
           .map((n) => {
@@ -235,7 +240,7 @@ export const submitBallot = createServerFn({ method: "POST" })
   .validator(
     z.object({
       picks: z
-        .array(z.object({ categoryId: z.string(), nomineeId: z.string() }))
+        .array(z.object({ categoryId: z.string(), nomineeId: z.string(), isFavorite: z.boolean().optional() }))
         .min(1)
         .max(200),
     }),
@@ -275,8 +280,12 @@ export const submitBallot = createServerFn({ method: "POST" })
       );
     }
 
+    const pickMetaByCategory = new Map(data.picks.map((pick) => [pick.categoryId, pick]));
+    const favoriteCategoryIds = new Set(data.picks.filter((p) => p.isFavorite).map((p) => p.categoryId));
+
     const records = categories.map((category) => {
-      const nominee = nomineeById.get(pickByCategory.get(category.id));
+      const pick = pickMetaByCategory.get(category.id);
+      const nominee = nomineeById.get(pick?.nomineeId);
       if (!nominee || nominee.category_id !== category.id) {
         throw Object.assign(new Error(`Indicado inválido em "${category.name}".`), { status: 400 });
       }
@@ -288,6 +297,7 @@ export const submitBallot = createServerFn({ method: "POST" })
         nominee_name: nominee.name,
         user_id: context.user.id,
         participant_id: participant.id,
+        is_favorite: favoriteCategoryIds.has(category.id),
       };
     });
 
@@ -461,9 +471,18 @@ export const getFinalResult = createServerFn({ method: "POST" })
     const nomineesById = new Map(nominees.map((n) => [n.id, n]));
     const participantsByUserId = new Map(participants.map((p) => [p.user_id, p]));
 
+    // Auto-sync awards for finished/live editions (idempotent) so resultado/cerimônia always has current grants
+    const phase = resolvePhase(edition, categories);
+    let awardsState = null;
+    if (phase === "finished" || phase === "live" || announced.length > 0) {
+      const db = getDb();
+      await computeAndSyncEditionAwards(db, edition.id, { reason: "auto-result-view" }).catch(() => {});
+      awardsState = await getEditionAwardsState(db, edition.id).catch(() => null);
+    }
+
     return {
       edition: editionSummary(edition),
-      phase: resolvePhase(edition, categories),
+      phase,
       revealed,
       complete: categories.length > 0 && announced.length === categories.length,
       announced: announced.length,
@@ -491,6 +510,10 @@ export const getFinalResult = createServerFn({ method: "POST" })
       gotyWinners: rows.filter((r) => r.gotyHit).map((r) => r.name),
       bestAccuracy: bestAccuracy ? { name: bestAccuracy.name, accuracy: bestAccuracy.accuracy, hits: bestAccuracy.hits } : null,
       totalPoints: rows.reduce((sum, r) => sum + r.points, 0),
+      awards: awardsState?.awards || [],
+      medals: awardsState?.medals || [],
+      awardStats: awardsState?.stats || null,
+      awardMeta: awardsState?.meta || null,
       results: [...categories]
         .sort((a, b) => (a.order_index || 0) - (b.order_index || 0))
         .map((c) => {
@@ -773,6 +796,44 @@ export const getProfile = createServerFn({ method: "POST" })
     const current = history.find((entry) => entry.isCurrent) || null;
     const fullHistory = [...history, ...archiveHistory];
 
+    const [medalGrants, awardGrants, allEditionsForNames] = await Promise.all([
+      db.entities.MedalGrant.filter({ user_id: targetUserId }, { limit: 500 }).then(asArray).catch(() => []),
+      db.entities.AwardGrant.filter({ user_id: targetUserId }, { limit: 500 }).then(asArray).catch(() => []),
+      db.entities.Edition.filter({}, { sort: "-year", limit: 50 }).then(asArray).catch(() => []),
+    ]);
+    const activeMedals = medalGrants.filter((g) => !g.revoked);
+    const activeAwards = awardGrants.filter((g) => !g.revoked);
+    const editionName = (id) => allEditionsForNames.find((e) => e.id === id)?.name || "Edição";
+
+    const medals = MEDAL_DEFINITIONS.map((def) => {
+      const mine = activeMedals.filter((g) => g.medal_key === def.key);
+      const latest = [...mine].sort((a, b) => String(b.granted_at || "").localeCompare(String(a.granted_at || "")))[0];
+      return {
+        ...def,
+        unlocked: mine.length > 0,
+        count: mine.length,
+        latestEdition: latest ? editionName(latest.edition_id) : null,
+        latestNote: latest?.note || "",
+      };
+    });
+
+    const specialAwards = activeAwards
+      .map((g) => {
+        const def = SPECIAL_AWARDS.find((a) => a.key === g.award_key);
+        return {
+          key: g.award_key,
+          name: def?.name || g.award_key,
+          icon: def?.icon || "trophy",
+          tone: def?.tone || "gold",
+          description: def?.description || "",
+          editionName: editionName(g.edition_id),
+          editionId: g.edition_id,
+          note: g.note || "",
+          grantedAt: g.granted_at || null,
+        };
+      })
+      .sort((a, b) => String(b.grantedAt || "").localeCompare(String(a.grantedAt || "")));
+
     return {
       participant: {
         id: participant.id,
@@ -790,6 +851,8 @@ export const getProfile = createServerFn({ method: "POST" })
       history: fullHistory,
       current,
       viewerSubmitted,
+      medals,
+      specialAwards,
     };
   });
 

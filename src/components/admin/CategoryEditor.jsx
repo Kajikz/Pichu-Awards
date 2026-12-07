@@ -20,12 +20,18 @@ export default function CategoryEditor({ category, editionId, index, dragHandleP
     description: category.description || "",
     points: category.points ?? 1,
     isGoty: !!category.is_goty,
+    isNarrative: !!category.is_narrative,
+    isDirection: !!category.is_direction,
+    isActing: !!category.is_acting,
   });
   const savedRef = useRef({
     name: (category.name || "").trim(),
     description: category.description || "",
     points: category.points ?? 1,
     isGoty: !!category.is_goty,
+    isNarrative: !!category.is_narrative,
+    isDirection: !!category.is_direction,
+    isActing: !!category.is_acting,
   });
   const [open, setOpen] = useState(false);
   const [drafts, setDrafts] = useState([]);
@@ -40,13 +46,36 @@ export default function CategoryEditor({ category, editionId, index, dragHandleP
       name !== savedRef.current.name ||
       form.description !== savedRef.current.description ||
       points !== Number(savedRef.current.points) ||
-      form.isGoty !== savedRef.current.isGoty;
+      form.isGoty !== savedRef.current.isGoty ||
+      form.isNarrative !== savedRef.current.isNarrative ||
+      form.isDirection !== savedRef.current.isDirection ||
+      form.isActing !== savedRef.current.isActing;
     if (!changed) return;
 
     const timer = setTimeout(() => {
-      save({ data: { id: category.id, editionId, name, description: form.description, points, isGoty: form.isGoty } })
+      save({
+        data: {
+          id: category.id,
+          editionId,
+          name,
+          description: form.description,
+          points,
+          isGoty: form.isGoty,
+          isNarrative: form.isNarrative,
+          isDirection: form.isDirection,
+          isActing: form.isActing,
+        },
+      })
         .then(() => {
-          savedRef.current = { name, description: form.description, points, isGoty: form.isGoty };
+          savedRef.current = {
+            name,
+            description: form.description,
+            points,
+            isGoty: form.isGoty,
+            isNarrative: form.isNarrative,
+            isDirection: form.isDirection,
+            isActing: form.isActing,
+          };
           refresh();
         })
         .catch((error) => toast.error(error?.message || "Erro ao salvar categoria"));
@@ -109,7 +138,7 @@ export default function CategoryEditor({ category, editionId, index, dragHandleP
             "flex h-8 w-8 shrink-0 items-center justify-center rounded-md transition",
             form.isGoty ? "text-[#E6C97E]" : "text-white/25 hover:text-white/60",
           )}
-          title="Prêmio principal (desempate)"
+          title="Prêmio principal (GOTY/desempate)"
         >
           <Trophy className="h-3.5 w-3.5" />
         </button>
@@ -141,9 +170,34 @@ export default function CategoryEditor({ category, editionId, index, dragHandleP
             value={form.description}
             onChange={set("description")}
             rows={2}
-            placeholder="Descrição para quem vota — o que esta categoria premia"
+            placeholder="Descrição para quem vota - o que esta categoria premia"
             className="w-full resize-none rounded-md border border-white/[0.08] bg-white/[0.02] px-2.5 py-2 text-xs leading-relaxed text-white placeholder:text-white/25 outline-none focus:border-[#E6C97E]/60"
           />
+
+          <div className="mt-2 flex flex-wrap items-center gap-1.5">
+            <span className="mr-1 text-[9px] font-semibold uppercase tracking-[0.16em] text-white/30">Tags (premiações):</span>
+            {[
+              { key: "isNarrative", label: "Narrativa" },
+              { key: "isDirection", label: "Direção" },
+              { key: "isActing", label: "Atuação" },
+            ].map((tag) => (
+              <button
+                key={tag.key}
+                type="button"
+                onClick={() => setForm((old) => ({ ...old, [tag.key]: !old[tag.key] }))}
+                className={cn(
+                  "rounded-full border px-2.5 py-1 text-[9px] font-semibold uppercase tracking-[0.12em] transition",
+                  form[tag.key]
+                    ? "border-[#F472B6]/40 bg-[#F472B6]/12 text-[#F9A8D4]"
+                    : "border-white/10 bg-white/[0.02] text-white/35 hover:text-white/60",
+                )}
+                title="Usado para a premiação O Crítico de Cinema"
+              >
+                {tag.label}
+              </button>
+            ))}
+            <span className="text-[9px] text-white/20">(Crítico de Cinema)</span>
+          </div>
 
           <div className="mt-3 space-y-1.5">
             {category.nominees.map((nominee) => (

@@ -11,6 +11,8 @@ import PageLoading from "@/components/shared/PageLoading";
 import Avatar from "@/components/shared/Avatar";
 import ProfileStats from "@/components/profile/ProfileStats";
 import ProfileHistory from "@/components/profile/ProfileHistory";
+import MedalBadge from "@/components/awards/MedalBadge";
+import AwardCard from "@/components/awards/AwardCard";
 
 export const Route = createFileRoute("/_authed/perfil")({
   component: ProfilePage,
@@ -137,6 +139,44 @@ function ProfilePage() {
 
         <section className="space-y-4">
           <ProfileStats stats={data?.stats} />
+
+          {(data?.medals || []).length > 0 && (
+            <div className="rounded-2xl border border-white/10 bg-[#0D0F13]/80 p-5">
+              <div className="mb-3">
+                <p className="text-[10px] font-semibold uppercase tracking-[0.26em] text-[#E6C97E]/80">Minhas medalhas</p>
+                <p className="mt-1 text-sm text-white/45">Conquistas permanentes do seu perfil.</p>
+              </div>
+              <div className="grid gap-3 sm:grid-cols-2">
+                {data.medals.map((medal) => (
+                  <MedalBadge key={medal.key} medal={medal} showEdition />
+                ))}
+              </div>
+            </div>
+          )}
+
+          {(data?.specialAwards || []).length > 0 && (
+            <div className="rounded-2xl border border-white/10 bg-[#0D0F13]/80 p-5">
+              <div className="mb-3">
+                <p className="text-[10px] font-semibold uppercase tracking-[0.26em] text-[#E6C97E]/80">Minhas premiações</p>
+                <p className="mt-1 text-sm text-white/45">Prêmios especiais recebidos por edição (não valem pontos).</p>
+              </div>
+              <div className="grid gap-3">
+                {data.specialAwards.map((award, index) => (
+                  <AwardCard
+                    key={`${award.key}-${award.editionId}-${index}`}
+                    award={{
+                      ...award,
+                      enabled: true,
+                      available: true,
+                      winners: [{ user_id: data?.participant?.id || "me", name: data?.participant?.display_name || "Você", avatar_url: data?.participant?.avatar_url || "", note: `${award.editionName}${award.note ? ` · ${award.note}` : ""}` }],
+                    }}
+                    compact
+                  />
+                ))}
+              </div>
+            </div>
+          )}
+
           <ProfileHistory history={data?.history} picksLabel="Ver meus palpites" isMe />
         </section>
       </div>

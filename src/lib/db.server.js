@@ -16,9 +16,10 @@ const ENTITIES = {
   },
   Category: {
     table: "categories",
-    booleans: ["is_goty"],
+    booleans: ["is_goty", "is_narrative", "is_direction", "is_acting"],
     columns: [
       "id", "edition_id", "name", "description", "points", "order_index", "is_goty",
+      "is_narrative", "is_direction", "is_acting",
       "winner_nominee_id", "winner_nominee_name", "announced_at", "created_date", "updated_date",
     ],
   },
@@ -32,10 +33,10 @@ const ENTITIES = {
   },
   Prediction: {
     table: "predictions",
-    booleans: [],
+    booleans: ["is_favorite"],
     columns: [
       "id", "edition_id", "category_id", "category_name", "nominee_id", "nominee_name",
-      "user_id", "participant_id", "created_date", "updated_date",
+      "user_id", "participant_id", "is_favorite", "created_date", "updated_date",
     ],
   },
   Participant: {
@@ -74,6 +75,36 @@ const ENTITIES = {
     table: "archive_standings",
     booleans: [],
     columns: ["id", "session_id", "user_id", "name", "points", "order_index", "created_date", "updated_date"],
+  },
+  AwardSetting: {
+    table: "award_settings",
+    booleans: ["enabled"],
+    columns: ["id", "edition_id", "award_key", "enabled", "created_date", "updated_date"],
+  },
+  AwardGrant: {
+    table: "award_grants",
+    booleans: ["revoked"],
+    columns: [
+      "id", "edition_id", "award_key", "user_id", "participant_id", "metric_value",
+      "note", "source", "revoked", "granted_at", "revoked_at", "created_date", "updated_date",
+    ],
+  },
+  MedalGrant: {
+    table: "medal_grants",
+    booleans: ["revoked"],
+    columns: [
+      "id", "edition_id", "medal_key", "user_id", "participant_id", "metric_value",
+      "note", "source", "revoked", "granted_at", "revoked_at", "created_date", "updated_date",
+    ],
+  },
+  AwardRecalcLog: {
+    table: "award_recalc_logs",
+    booleans: [],
+    columns: [
+      "id", "edition_id", "actor_user_id", "actor_name", "reason",
+      "granted_awards", "revoked_awards", "granted_medals", "revoked_medals",
+      "summary", "created_date", "updated_date",
+    ],
   },
 };
 
@@ -122,6 +153,9 @@ CREATE TABLE IF NOT EXISTS categories (
   points REAL NOT NULL DEFAULT 1,
   order_index INTEGER NOT NULL DEFAULT 0,
   is_goty INTEGER NOT NULL DEFAULT 0,
+  is_narrative INTEGER NOT NULL DEFAULT 0,
+  is_direction INTEGER NOT NULL DEFAULT 0,
+  is_acting INTEGER NOT NULL DEFAULT 0,
   winner_nominee_id TEXT,
   winner_nominee_name TEXT,
   announced_at TEXT,
@@ -165,6 +199,7 @@ CREATE TABLE IF NOT EXISTS predictions (
   nominee_name TEXT DEFAULT '',
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   participant_id TEXT REFERENCES participants(id) ON DELETE CASCADE,
+  is_favorite INTEGER NOT NULL DEFAULT 0,
   created_date TEXT NOT NULL,
   updated_date TEXT NOT NULL,
   UNIQUE (edition_id, user_id, category_id)
@@ -222,6 +257,71 @@ CREATE TABLE IF NOT EXISTS archive_standings (
   updated_date TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS archive_standings_session_idx ON archive_standings(session_id, order_index);
+
+CREATE TABLE IF NOT EXISTS award_settings (
+  id TEXT PRIMARY KEY,
+  edition_id TEXT NOT NULL REFERENCES editions(id) ON DELETE CASCADE,
+  award_key TEXT NOT NULL,
+  enabled INTEGER NOT NULL DEFAULT 1,
+  created_date TEXT NOT NULL,
+  updated_date TEXT NOT NULL,
+  UNIQUE (edition_id, award_key)
+);
+CREATE INDEX IF NOT EXISTS award_settings_edition_idx ON award_settings(edition_id);
+
+CREATE TABLE IF NOT EXISTS award_grants (
+  id TEXT PRIMARY KEY,
+  edition_id TEXT NOT NULL REFERENCES editions(id) ON DELETE CASCADE,
+  award_key TEXT NOT NULL,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  participant_id TEXT REFERENCES participants(id) ON DELETE SET NULL,
+  metric_value REAL,
+  note TEXT DEFAULT '',
+  source TEXT NOT NULL DEFAULT 'auto',
+  revoked INTEGER NOT NULL DEFAULT 0,
+  granted_at TEXT,
+  revoked_at TEXT,
+  created_date TEXT NOT NULL,
+  updated_date TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS award_grants_edition_idx ON award_grants(edition_id, award_key);
+CREATE INDEX IF NOT EXISTS award_grants_user_idx ON award_grants(user_id);
+CREATE UNIQUE INDEX IF NOT EXISTS award_grants_active_uq ON award_grants(edition_id, award_key, user_id) WHERE revoked = 0;
+
+CREATE TABLE IF NOT EXISTS medal_grants (
+  id TEXT PRIMARY KEY,
+  edition_id TEXT NOT NULL REFERENCES editions(id) ON DELETE CASCADE,
+  medal_key TEXT NOT NULL,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  participant_id TEXT REFERENCES participants(id) ON DELETE SET NULL,
+  metric_value REAL,
+  note TEXT DEFAULT '',
+  source TEXT NOT NULL DEFAULT 'auto',
+  revoked INTEGER NOT NULL DEFAULT 0,
+  granted_at TEXT,
+  revoked_at TEXT,
+  created_date TEXT NOT NULL,
+  updated_date TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS medal_grants_edition_idx ON medal_grants(edition_id, medal_key);
+CREATE INDEX IF NOT EXISTS medal_grants_user_idx ON medal_grants(user_id);
+CREATE UNIQUE INDEX IF NOT EXISTS medal_grants_active_uq ON medal_grants(edition_id, medal_key, user_id) WHERE revoked = 0;
+
+CREATE TABLE IF NOT EXISTS award_recalc_logs (
+  id TEXT PRIMARY KEY,
+  edition_id TEXT REFERENCES editions(id) ON DELETE CASCADE,
+  actor_user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+  actor_name TEXT DEFAULT '',
+  reason TEXT DEFAULT '',
+  granted_awards INTEGER NOT NULL DEFAULT 0,
+  revoked_awards INTEGER NOT NULL DEFAULT 0,
+  granted_medals INTEGER NOT NULL DEFAULT 0,
+  revoked_medals INTEGER NOT NULL DEFAULT 0,
+  summary TEXT DEFAULT '',
+  created_date TEXT NOT NULL,
+  updated_date TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS award_recalc_logs_edition_idx ON award_recalc_logs(edition_id, created_date DESC);
 `;
 
 const now = () => new Date().toISOString();
@@ -496,6 +596,26 @@ function migrateArchiveStandingUser(sqlite) {
   sqlite.exec("CREATE INDEX IF NOT EXISTS archive_standings_user_idx ON archive_standings(user_id);");
 }
 
+function migrateCategoryAwardFields(sqlite) {
+  const hasTable = sqlite
+    .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'categories'")
+    .get();
+  if (!hasTable) return;
+  const cols = new Set(sqlite.prepare("PRAGMA table_info(categories)").all().map((col) => col.name));
+  if (!cols.has("is_narrative")) sqlite.exec("ALTER TABLE categories ADD COLUMN is_narrative INTEGER NOT NULL DEFAULT 0;");
+  if (!cols.has("is_direction")) sqlite.exec("ALTER TABLE categories ADD COLUMN is_direction INTEGER NOT NULL DEFAULT 0;");
+  if (!cols.has("is_acting")) sqlite.exec("ALTER TABLE categories ADD COLUMN is_acting INTEGER NOT NULL DEFAULT 0;");
+}
+
+function migratePredictionFavorite(sqlite) {
+  const hasTable = sqlite
+    .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'predictions'")
+    .get();
+  if (!hasTable) return;
+  const cols = new Set(sqlite.prepare("PRAGMA table_info(predictions)").all().map((col) => col.name));
+  if (!cols.has("is_favorite")) sqlite.exec("ALTER TABLE predictions ADD COLUMN is_favorite INTEGER NOT NULL DEFAULT 0;");
+}
+
 function initialize(sqlite) {
   sqlite.exec("PRAGMA journal_mode = WAL;");
   sqlite.exec("PRAGMA foreign_keys = ON;");
@@ -504,6 +624,8 @@ function initialize(sqlite) {
   migrateEditionStatus(sqlite);
   migrateBallotSubmissions(sqlite);
   migrateArchiveStandingUser(sqlite);
+  migrateCategoryAwardFields(sqlite);
+  migratePredictionFavorite(sqlite);
 }
 
 export function createDb(path = process.env.DB_PATH || DEFAULT_DB_PATH) {
@@ -524,8 +646,17 @@ export function createDb(path = process.env.DB_PATH || DEFAULT_DB_PATH) {
 }
 
 export function getDb() {
-  if (!globalThis.__pichuAwardsDb) {
-    globalThis.__pichuAwardsDb = createDb();
+  const existing = globalThis.__pichuAwardsDb;
+  if (existing?.entities?.AwardGrant && existing?.entities?.MedalGrant && existing?.entities?.AwardSetting) {
+    return existing;
   }
+  if (existing?.close) {
+    try {
+      existing.close();
+    } catch {
+      // ignore stale handle
+    }
+  }
+  globalThis.__pichuAwardsDb = createDb();
   return globalThis.__pichuAwardsDb;
 }

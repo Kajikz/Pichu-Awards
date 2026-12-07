@@ -34,6 +34,7 @@ function BallotPage() {
   const { data, isLoading } = useQuery({ queryKey: ["ballot"], queryFn: () => fetchBallot({ data: {} }) });
 
   const [picks, setPicks] = useState({});
+  const [favorites, setFavorites] = useState({});
   const [confirmOpen, setConfirmOpen] = useState(false);
   const initialized = useRef(false);
 
@@ -41,17 +42,20 @@ function BallotPage() {
     if (initialized.current || !data?.categories) return;
     initialized.current = true;
     const saved = {};
+    const fav = {};
     for (const category of data.categories) {
       if (category.myNomineeId) saved[category.id] = category.myNomineeId;
+      if (category.myFavorite) fav[category.id] = true;
     }
     setPicks(saved);
+    setFavorites(fav);
   }, [data]);
 
   const mutation = useMutation({
     mutationFn: () =>
       submit({
         data: {
-          picks: Object.entries(picks).map(([categoryId, nomineeId]) => ({ categoryId, nomineeId })),
+          picks: Object.entries(picks).map(([categoryId, nomineeId]) => ({ categoryId, nomineeId, isFavorite: !!favorites[categoryId] })),
         },
       }),
     onSuccess: () => {
@@ -85,6 +89,11 @@ function BallotPage() {
   function handlePick(categoryId, nomineeId) {
     if (!data.canEdit) return;
     setPicks((prev) => ({ ...prev, [categoryId]: nomineeId }));
+  }
+
+  function handleFavorite(categoryId) {
+    if (!data.canEdit) return;
+    setFavorites((prev) => ({ ...prev, [categoryId]: !prev[categoryId] }));
   }
 
   function openSubmit() {
@@ -205,7 +214,9 @@ function BallotPage() {
             canEdit={data.canEdit}
             revealed={data.revealed}
             picked={picks[category.id] || null}
+            isFavorite={!!favorites[category.id]}
             onPick={(nomineeId) => handlePick(category.id, nomineeId)}
+            onFavorite={() => handleFavorite(category.id)}
           />
         ))}
       </div>

@@ -4,6 +4,7 @@ import { requireUser } from "@/lib/auth-middleware";
 import { getDb } from "@/lib/db.server";
 import { computeLeaderboard, resolvePhase } from "@/lib/scoring";
 import { currentEdition, loadState } from "@/lib/server-fns";
+import { computeAndSyncEditionAwards } from "@/lib/awards-server";
 
 const asArray = (value) => (Array.isArray(value) ? value : value?.items || []);
 
@@ -87,6 +88,9 @@ export const adminGetOverview = createServerFn({ method: "POST" })
         points: c.points || 1,
         order_index: c.order_index || 0,
         is_goty: !!c.is_goty,
+        is_narrative: !!c.is_narrative,
+        is_direction: !!c.is_direction,
+        is_acting: !!c.is_acting,
         winner_nominee_id: c.winner_nominee_id || null,
         winner_nominee_name: c.winner_nominee_name || "",
         announced_at: c.announced_at || null,
@@ -241,6 +245,12 @@ export const adminSetEditionStatus = createServerFn({ method: "POST" })
       at: new Date().toISOString(),
     });
 
+    await computeAndSyncEditionAwards(db, data.editionId, {
+      actorUserId: context.user.id,
+      actorName: context.user.full_name || context.user.email || "Admin",
+      reason: `status:${status}`,
+    }).catch(() => {});
+
     return { ok: true, status };
   });
 
@@ -254,29 +264,38 @@ export const adminSaveCategory = createServerFn({ method: "POST" })
       description: z.string().max(400).optional(),
       points: z.number().min(0).max(50),
       isGoty: z.boolean().optional(),
+      isNarrative: z.boolean().optional(),
+      isDirection: z.boolean().optional(),
+      isActing: z.boolean().optional(),
     }),
   )
   .handler(async ({ data, context }) => {
     assertAdmin(context.user);
     const db = getDb();
+    const payload = {
+      name: data.name,
+      description: data.description || "",
+      points: data.points,
+      is_goty: !!data.isGoty,
+      is_narrative: !!data.isNarrative,
+      is_direction: !!data.isDirection,
+      is_acting: !!data.isActing,
+    };
 
     if (data.id) {
-      await db.entities.Category.update(data.id, {
-        name: data.name,
-        description: data.description || "",
-        points: data.points,
-        is_goty: !!data.isGoty,
-      });
+      await db.entities.Category.update(data.id, payload);
+      await computeAndSyncEditionAwards(db, data.editionId, {
+        actorUserId: context.user.id,
+        actorName: context.user.full_name || context.user.email || "Admin",
+        reason: "category-updated",
+      }).catch(() => {});
       return { ok: true, id: data.id };
     }
 
     const existing = asArray(await db.entities.Category.filter({ edition_id: data.editionId }, { limit: 300 }));
     const created = await db.entities.Category.create({
       edition_id: data.editionId,
-      name: data.name,
-      description: data.description || "",
-      points: data.points,
-      is_goty: !!data.isGoty,
+      ...payload,
       order_index: existing.length,
     });
     return { ok: true, id: created.id };
@@ -288,10 +307,18 @@ export const adminDeleteCategory = createServerFn({ method: "POST" })
   .handler(async ({ data, context }) => {
     assertAdmin(context.user);
     const db = getDb();
+    const category = await db.entities.Category.get(data.id).catch(() => null);
     const nominees = asArray(await db.entities.Nominee.filter({ category_id: data.id }, { limit: 200 }));
     if (nominees.length) await db.entities.Nominee.deleteMany({ category_id: data.id });
     await db.entities.Prediction.deleteMany({ category_id: data.id });
     await db.entities.Category.delete(data.id);
+    if (category?.edition_id) {
+      await computeAndSyncEditionAwards(db, category.edition_id, {
+        actorUserId: context.user.id,
+        actorName: context.user.full_name || context.user.email || "Admin",
+        reason: "category-deleted",
+      }).catch(() => {});
+    }
     return { ok: true };
   });
 
@@ -380,6 +407,13 @@ export const adminDeleteNominee = createServerFn({ method: "POST" })
     }
     await db.entities.Prediction.deleteMany({ nominee_id: nominee.id });
     await db.entities.Nominee.delete(data.id);
+    if (nominee?.edition_id) {
+      await computeAndSyncEditionAwards(db, nominee.edition_id, {
+        actorUserId: context.user.id,
+        actorName: context.user.full_name || context.user.email || "Admin",
+        reason: "nominee-deleted",
+      }).catch(() => {});
+    }
     return { ok: true };
   });
 
@@ -419,6 +453,12 @@ export const adminSetWinner = createServerFn({ method: "POST" })
       actor_name: context.user.full_name || "",
       at: new Date().toISOString(),
     });
+
+    await computeAndSyncEditionAwards(db, category.edition_id, {
+      actorUserId: context.user.id,
+      actorName: context.user.full_name || context.user.email || "Admin",
+      reason: "winner-changed",
+    }).catch(() => {});
 
     return { ok: true };
   });
@@ -526,6 +566,14 @@ export const adminRemoveParticipant = createServerFn({ method: "POST" })
       await db.entities.BallotSubmission.deleteMany({ user_id: data.userId }).catch(() => {});
     }
     await db.entities.Participant.delete(data.participantId);
+    const current = await currentEdition(db);
+    if (current?.id) {
+      await computeAndSyncEditionAwards(db, current.id, {
+        actorUserId: context.user.id,
+        actorName: context.user.full_name || context.user.email || "Admin",
+        reason: "participant-removed",
+      }).catch(() => {});
+    }
     return { ok: true };
   });
 
